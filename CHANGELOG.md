@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Merge [Joemxes's Windows build tooling (#4)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4): experimental native PowerShell build and two MSVC test portability fixes. On Windows 11/MSVC 14.44/CUDA 13.5/RTX 2080 Ti 22 GB, the contributor reports all five GPU test executables and a minimal text server request passing. The maintainer has not independently reproduced Windows; vision, concurrency and long-context behavior on v0.4.0 remain unverified. See [Windows build instructions](README.md#windows-experimental). No new release tag or binary is included.
+
 ## v0.4.0 · 2026-12-29 · Experimental
 
 - Add optional [concurrent text slots](docs/parallel.md) using shared KV, per-sequence masks and DFlash2 trees. Set `SLOTS=2`, `3` or `4`. The default remains one slot. All requests share one context pool.
