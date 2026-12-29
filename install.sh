@@ -35,7 +35,7 @@ apply_patch_file() {
 }
 digest=$(cat upstream.sha256 patches/sm75.patch | sha256sum | cut -d' ' -f1)
 if [[ ! -e llama.cpp/.sm75-port ]]; then
-    for patch in glimmer-turbo glimmer-w8-attn glimmer-mask-free-attn; do
+    for patch in glimmer-turbo glimmer-w8-attn glimmer-mask-free-attn glimmer-chat-cache glimmer-multi-slot; do
         apply_patch_file "upstream/patches/$patch.patch"
     done
     apply_patch_file patches/sm75.patch

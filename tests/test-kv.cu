@@ -111,8 +111,8 @@ int main() {
                     smallops_attn_combine<true><<<rows*4, 256>>>(
                         reinterpret_cast<float4 *>(parts), meta, gate, dst, rows*32, chunks);
                 };
-                smallops_attn_maskfree<4><<<dim3(chunks, (rows + 3)/4, 2), 128>>>(
-                    q, k, v, pos, query, window, parts, meta, rows, nb, scale);
+                smallops_attn_maskfree<4, false><<<dim3(chunks, (rows + 3)/4, 2), 128>>>(
+                    q, k, v, pos, query, window, parts, meta, rows, nb, scale, so_blocks{});
                 combine(ref);
                 for (int w : {4, 8}) {
                     const dim3 grid(chunks, (rows + w - 1)/w, 2);
@@ -137,5 +137,61 @@ int main() {
     unsigned failed;
     check(cudaMemcpy(&failed, errors, sizeof(unsigned), cudaMemcpyDeviceToHost));
     printf("Expanded KV: %u mismatches in %lld outputs\n", failed, count);
+    if (failed) {
+        return 1;
+    }
+
+    // Give every group of four queries a disjoint, interleaved list of KV blocks.
+    // Equal partition boundaries keep the W4 reduction order identical. The last
+    // group may be partial and one sequence can have no visible cells.
+    constexpr int nb = 120;
+    constexpr int cells = nb*SO_NB;
+    constexpr int chunks = 5;
+    constexpr int max_groups = 8;
+    auto mask = alloc<half>(32*cells);
+    auto lists = alloc<int32_t>(max_groups + 4*(1 + nb));
+    count = 0;
+    for (int slots : {2, 3, 4}) {
+        for (int rows : {31, 32}) {
+            const int groups = (rows + 3)/4;
+            for (int empty : {-1, 0}) {
+                std::vector<int32_t> layout(groups + slots*(1 + nb));
+                std::vector<half> dense(rows*cells, __float2half(-INFINITY));
+                for (int slot = 0; slot < slots; ++slot) {
+                    if (slot == empty) continue;
+                    auto & length = layout[groups + slot];
+                    for (int b = slot; b < nb; b += slots) {
+                        layout[groups + slots + slot*nb + length++] = b;
+                    }
+                }
+                for (int i = 0; i < rows; ++i) {
+                    int slot = (i/4)%slots;
+                    layout[i/4] = slot;
+                    if (slot == empty) continue;
+                    for (int j = 0; j < cells; ++j) {
+                        if ((j/SO_NB)%slots == slot && (i+j)%11 != 0) {
+                            dense[i*cells+j] = __float2half(0.f);
+                        }
+                    }
+                }
+                check(cudaMemcpy(mask, dense.data(), dense.size()*sizeof(half), cudaMemcpyHostToDevice));
+                check(cudaMemcpy(lists, layout.data(), layout.size()*sizeof(int32_t), cudaMemcpyHostToDevice));
+                const dim3 grid(chunks, groups, 2);
+                smallops_attn<4, false><<<grid, 128>>>(
+                    q, k, v, mask, cells, parts, meta, rows, nb, scale, so_blocks{});
+                smallops_attn_combine<true><<<rows*4, 256>>>(
+                    reinterpret_cast<float4 *>(parts), meta, gate, ref, rows*32, chunks);
+                smallops_attn<4, true><<<grid, 128>>>(
+                    q, k, v, mask, cells, parts, meta, rows, nb, scale, so_blocks{lists, groups, slots});
+                smallops_attn_combine<true><<<rows*4, 256>>>(
+                    reinterpret_cast<float4 *>(parts), meta, gate, out, rows*32, chunks);
+                compare<<<rows*16, 256>>>(reinterpret_cast<float *>(ref), reinterpret_cast<float *>(out), errors);
+                check(cudaGetLastError());
+                count += rows*4096;
+            }
+        }
+    }
+    check(cudaMemcpy(&failed, errors, sizeof(unsigned), cudaMemcpyDeviceToHost));
+    printf("Per-sequence KV blocks: %u mismatches in %lld outputs\n", failed, count);
     return failed ? 1 : 0;
 }

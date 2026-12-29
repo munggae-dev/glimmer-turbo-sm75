@@ -4,6 +4,8 @@
 #include "glimmer-prefill.cuh"
 #include "glimmer-tiled.cuh"
 #include "llama-q4u.h"
+#include <cmath>
+#include <cstring>
 #include <random>
 #include <cstdio>
 #include <cstdlib>
@@ -173,6 +175,59 @@ static int check_prefill(int cols, int count) {
     return bad;
 }
 
+// Compare the two verification schedules with the original reduction order.
+// The last block is partial and the two projections have distinct weights.
+template<int G, int W, int V>
+int check_swiglu(int cols) {
+    constexpr int M = 16*19, U = 26, K = U*256, B = M*U;
+    const int sets = (cols + 8*G - 1)/(8*G);
+    std::mt19937 rng(5217 + cols);
+    std::vector<float> x(K*cols), ref(M*cols), got(M*cols);
+    for (float & v : x) v = (int(rng()%2049) - 1024)/1024.f;
+    auto * in = device<float>(x.size());
+    auto * act = device<u4_act<3>>(U*G*sets);
+    auto * out = device<float>(M*cols);
+    CHECK(cudaMemcpy(in, x.data(), x.size()*sizeof(float), cudaMemcpyHostToDevice));
+    u4_quantize<3><<<dim3(U,sets*G),dim3(32,8)>>>(in,K,nullptr,act,U,G,cols);
+    u4_mats mats{};
+    mats.n = 2;
+    mats.dst[0] = out;
+    for (int j = 0; j < 2; ++j) {
+        std::vector<unsigned char> w(133*B);
+        for (int i = 0; i < B*128; ++i) w[i] = (unsigned char) rng();
+        for (int i = 0; i < B; ++i) {
+            const half2 dm = __floats2half2_rn((8 + rng()%8)/2048.f, 1.f/1024.f);
+            std::memcpy(&w[128*B + 4*i], &dm, 4);
+            w[132*B + i] = (unsigned char) (rng()%64);
+        }
+        auto * weights = device<char>(w.size());
+        CHECK(cudaMemcpy(weights, w.data(), w.size(), cudaMemcpyHostToDevice));
+        mats.w[j] = weights;
+        mats.tiles[j] = M/16;
+    }
+    constexpr int old_v = W == 1 ? 4 : 1;
+    constexpr int shared = (W - 1)*G*4*32*sizeof(float);
+    u4_mul_mat<3,G,4,W,old_v,(W > 1),true,false>
+        <<<dim3(sets,(M/16+2*old_v-1)/(2*old_v)),dim3(32,W*old_v),4*old_v*shared>>>(mats,act,nullptr,0.f,U,cols);
+    CHECK(cudaGetLastError());
+    CHECK(cudaMemcpy(ref.data(),out,ref.size()*sizeof(float),cudaMemcpyDeviceToHost));
+    CHECK(cudaMemset(out,0xff,ref.size()*sizeof(float)));
+    u4_mul_mat<3,G,2,W,V,(W > 1),true,false>
+        <<<dim3(sets,(M/16+V-1)/V),dim3(32,W*V),2*V*shared>>>(mats,act,nullptr,0.f,U,cols);
+    CHECK(cudaGetLastError());
+    CHECK(cudaMemcpy(got.data(),out,got.size()*sizeof(float),cudaMemcpyDeviceToHost));
+    int bad = 0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+        if (!std::isfinite(got[i]) || std::memcmp(&ref[i], &got[i], sizeof(float))) ++bad;
+    }
+    CHECK(cudaFree(in));
+    CHECK(cudaFree(act));
+    CHECK(cudaFree(out));
+    for (int j = 0; j < 2; ++j) CHECK(cudaFree(const_cast<char *>(mats.w[j])));
+    printf("swiglu cols=%d mismatches=%d/%d\n",cols,bad,M*cols);
+    return bad;
+}
+
 int main() {
     cudaDeviceProp prop{};
     CHECK(cudaGetDeviceProperties(&prop,0));
@@ -182,6 +237,9 @@ int main() {
     errors+=check_prefill<2,8>(157,1)+check_prefill<2,8>(311,3)
            +check_prefill<2,16>(127,2)+check_prefill<2,16>(738,4)
            +check_prefill<3,8>(65,1)+check_prefill<3,8>(385,4);
+    for (int cols : {17, 23, 24}) errors += check_swiglu<3,2,1>(cols);
+    for (int cols : {25, 30, 32}) errors += check_swiglu<4,2,1>(cols);
+    for (int cols : {33, 48, 63, 64}) errors += check_swiglu<4,1,8>(cols);
     check_layout(26); check_layout(78);
     puts("Q4_K roundtrip matched all bytes");
     return errors>0;

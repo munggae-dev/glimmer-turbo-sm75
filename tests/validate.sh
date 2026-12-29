@@ -11,7 +11,11 @@ mkdir -p "$out"
     echo 'Missing tiled prefill checks. Rebuild the port and its tests.' >&2
     exit 1
 }
-grep '^prefill ' "$out/int4.log"
+[[ $(grep -c '^swiglu .*mismatches=0/' "$out/int4.log") == 10 ]] || {
+    echo 'Missing multi-slot SwiGLU checks. Rebuild the port and its tests.' >&2
+    exit 1
+}
+grep -E '^(prefill|swiglu) ' "$out/int4.log"
 for flag in 0 15; do
     SMALLOPS=$flag ./build/bin/test-smallops 2560 1 1 1000 1 8 16 32 > "$out/ops-$flag.log" 2>&1
     [[ $(grep -c 'attention .*rms error' "$out/ops-$flag.log") == 4 ]] || { echo "Missing GPU attention checks" >&2; exit 1; }

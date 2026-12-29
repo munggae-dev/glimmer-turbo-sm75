@@ -8,7 +8,7 @@ for c in "$cc" "$cxx" "$nvcc" cmake; do
     command -v "$c" >/dev/null || { echo "Missing $c. See README.md for compiler overrides." >&2; exit 1; }
 done
 "$nvcc" --list-gpu-code | grep -Fx sm_75 >/dev/null || { echo 'nvcc must support sm_75' >&2; exit 1; }
-cmake -S llama.cpp -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75-real \
+cmake -S llama.cpp -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=75-real \
     -DCMAKE_CUDA_COMPILER="$(command -v "$nvcc")" -DCMAKE_CUDA_HOST_COMPILER="$(command -v "$cxx")" \
     -DCMAKE_CXX_COMPILER="$(command -v "$cxx")" -DCMAKE_C_COMPILER="$(command -v "$cc")" \
     -DGGML_NATIVE=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_UI=OFF \

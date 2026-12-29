@@ -4,7 +4,11 @@
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial Linux port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server.
 
-**v0.3.0 · Experimental.** Long text inputs use wider attention groups and share unpacked KV tiles on TITAN RTX. Periodic checkpoints let the server reuse more of an edited document in the same slot. The default stays at 8,192 tokens and one slot.
+**v0.4.0 · Experimental concurrent text requests.** One model can now serve up to four slots sharing a single context pool. The defaults remain one slot, 8,192 tokens and zero host prompt cache. [Try concurrent requests](docs/parallel.md) · [Changelog](CHANGELOG.md)
+
+[Concurrent request measurements](benchmarks/parallel/README.md) on one TITAN RTX reached **141.8, 212.5, 238.7 and 270.8 aggregate output tokens/s** with one through four slots. This includes the prompt time for 36 fixed-length coding requests per setting. Per-client generation slowed as concurrency rose. Concurrent batching changed some answers in a separate quality test.
+
+**v0.3.0 long-context benchmark**
 
 Three 131,072-token coding requests took **452.9 s combined**, down from 525.0 s with v0.2.0 settings. Pooled prefill rose from **1,008 to 1,226 tokens/s**. All three answers matched byte for byte, including a React build failure. One run per task on a Linux TITAN RTX 24 GiB. [Measurements, limitations and edit test](benchmarks/long-context/README.md)
 
@@ -12,9 +16,9 @@ Three 131,072-token coding requests took **452.9 s combined**, down from 525.0 s
 
 Thanks to the contributors below for testing on additional SM 7.5 hardware. These are independently reported results, not maintainer-verified benchmarks or a guarantee of platform support.
 
-### Current main and v0.3.0
+### Linux on RTX 2080 Ti and Tesla T40
 
-- On a **22 GB RTX 2080 Ti running Linux**, [GarminChen (#3)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/3) tested shared KV tiles on a card with 68 SMs. With tiles enabled, the initial request took about 8% less time at 32K and 7% less at 128K. Both settings returned identical answers in the edit tests. To try the change, use `--branch main` in the clone command below and build in a fresh directory.
+- On a **22 GB RTX 2080 Ti running Linux**, [GarminChen (#3)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/3) tested shared KV tiles on a card with 68 SMs. With tiles enabled, the initial request took about 8% less time at 32K and 7% less at 128K. Both settings returned identical answers in the edit tests.
 - On a **24 GB Tesla T40 running Ubuntu 24.04 in LXC**, [DUdotHack (#2)](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/2#issuecomment-8170097985) compared v0.2.0 and v0.3.0. For 98,176 input tokens, prefill rose from 1,045 to 1,268 tok/s. A late edit took 12.4 s instead of 94.0 s and reused 86,161 tokens. The comparison covered one run per version and did not isolate the effect of KV tiles.
 
 ### v0.2.0
@@ -45,7 +49,7 @@ Tested on Ubuntu 26.04, Ryzen 5 5600, 32 GB RAM, driver 580.196.07, CUDA Toolkit
 Review [Meta's model card, license and usage policy](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) before downloading. The installer fetches pinned source revisions, builds the server and tests, then downloads and verifies the 15.69 GB target and 1.88 GB draft model. Allow at least 22 GB of free storage. No root privileges or Ollama installation are required.
 
 ```bash
-git clone --branch v0.3.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --branch v0.4.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh
 ./run.sh
@@ -71,17 +75,27 @@ curl -sS http://127.0.0.1:18279/v1/chat/completions \
 
 ### Upgrading and switching modes
 
-Build v0.3.0 in a fresh directory. Reuse existing weights with `MODELS=/absolute/path/to/models OFFLINE=1 ./install.sh` and set the same `MODELS` when launching. Run `W8=0 ./run.sh` for the v0.2.0 text settings. The separate `GLIMMER_PREFILL_MODE=legacy` switch selects v0.1.0 prefill behavior. Vision, stock and legacy modes keep the new defaults off.
+Build in a fresh directory. Reuse existing weights with `MODELS=/absolute/path/to/models OFFLINE=1 ./install.sh` and set the same `MODELS` when launching. Run `W8=0 ./run.sh` for the v0.2.0 text settings. The separate `GLIMMER_PREFILL_MODE=legacy` switch selects v0.1.0 prefill behavior. Vision, stock and legacy modes keep the new defaults off.
+
+### Concurrent requests
+
+Start with `SLOTS=3 CTX=262144 ./run.sh` and run `python3 tests/parallel.py --slots 3` in another terminal. All three histories, their replies and the verification batches share the 256K pool. Concurrency can change the output. Vision and the stock baseline use one slot.
+
+For chat switching, add `CACHE_RAM=2048` to allow saved prompts in host memory. The default is zero. The same-slot edit checkpoints work independently. Slots share the server and provide no access control. Use trusted clients only.
 
 ### Runtime knobs
 
 | Variable | Default | Purpose |
 |---|---|---|
+| SLOTS | 1 | One to four text slots. Multiple slots use unified KV |
+| SPEC_TREE_TOTAL | 32 | Target node budget across active trees. Reserve at least eight nodes per active tree |
+| CACHE_RAM | 0 | Host prompt cache limit in MiB, 0 through 8192. Zero disables it |
+| GLIMMER_CHAT_CACHE | 1 with RAM cache | Keep chats with a shared prompt. Set to 0 for the previous cache rules |
 | MODE | tree | Use chain for linear DFlash2 verification |
 | NODES | 16 | Maximum verification nodes including the root. Options are 8, 16, 24 and 32 |
 | BATCH | 1536 | Logical and physical batch. Use 512 to reduce scratch space. Vision defaults to 512 |
 | W8 | 1 | Allow eight query rows per block on eligible text attention. Set to 0 to restore the v0.2.0 schedule and disable both options below unless explicitly overridden |
-| GLIMMER_KV_TILE | 1 | Share unpacked KV tiles on SM 7.5 GPUs with 68 or more SMs on main, exactly 72 on v0.3.0. [Check which kernels ran](docs/architecture.md#checking-shared-kv-tiles) |
+| GLIMMER_KV_TILE | 1 | Share unpacked KV tiles on SM 7.5 GPUs with 68 or more SMs in v0.4.0, exactly 72 in v0.3.0. [Check which kernels ran](docs/architecture.md#checking-shared-kv-tiles) |
 | GLIMMER_SWA_PERIODIC | 1 | Add in-slot checkpoints for cacheable text prompts of at least 16,384 tokens |
 | GLIMMER_PREFILL_MODE | 8 | Text prefill activation bits. Choose `8`, `12`, `mixed` (8 for FFN up and gate, 12 elsewhere), or `legacy` (Q4_K reconstruction). Vision and stock use legacy settings |
 | GLIMMER_PREFILL_MIN | 65 | Switch to wide prefill at this many rows, minimum 65. Defaults to 128 for batch 512 or 1024. Zero disables the wide path |
@@ -98,12 +112,13 @@ python3 tests/smoke.py
 ./tests/kv.sh
 python3 tests/check_results.py
 python3 tests/check_long_results.py
+python3 tests/check_parallel.py
 ```
 
-The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test compares expanded tiles against the W4 reference with empty, wrapped and shuffled positions. The last two commands check the published tables without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
+The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test covers expanded tiles, interleaved per-sequence block lists, partially filled row groups and empty lists. The last three commands check the published tables without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
 
 ## Credits and license
 
-This repository distributes a small additional patch and local tooling. [NevermindNilas/glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo/tree/37769c21b5dd7a5bb2115a127153a37ac525bb2d) provides the packing format, fused kernels and draft tree algorithm. [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp/tree/e922afc6eaafefa3aafe1ef5a806643171b46841) provides the engine and server. The SM75 port and evaluation were developed with OpenAI Codex.
+This repository distributes a small additional patch and local tooling. [NevermindNilas/glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo/tree/837b16bef0c6a4541b36d0df2976450c5dc6f7fd) provides the packing format, fused kernels and draft tree algorithm. [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp/tree/e922afc6eaafefa3aafe1ef5a806643171b46841) provides the engine and server. The SM75 port and evaluation were developed with OpenAI Codex.
 
 [MIT license](LICENSE) · [glimmer-turbo notice](LICENSE.upstream) · [llama.cpp notice](LICENSE.llama.cpp). Model weights are excluded and governed by Meta's terms. This independent project is unaffiliated with the upstream projects, Meta and NVIDIA.

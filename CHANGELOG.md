@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 · 2026-12-29 · Experimental
 
+- Add optional [concurrent text slots](docs/parallel.md) using shared KV, per-sequence masks and DFlash2 trees. Set `SLOTS=2`, `3` or `4`. The default remains one slot. All requests share one context pool.
+- Add an optional host prompt cache for switching between chats. `CACHE_RAM` defaults to zero. Keep the existing periodic checkpoints for edits within a slot.
+- Pin [glimmer-turbo 837b16b](https://github.com/NevermindNilas/glimmer-turbo/commit/837b16bef0c6a4541b36d0df2976450c5dc6f7fd). Keep the same llama.cpp and model revisions and the port's prefill path. Build in a fresh directory.
+- Tune 12-bit verification and draft batches on SM75. Add concurrent recall, per-sequence block and SwiGLU output checks.
+- Add [matched throughput measurements](benchmarks/parallel/README.md). On a TITAN RTX, four clients reached 270.81 aggregate output tok/s. Single-client latency increased under load. Keep one slot for reproducibility.
 - Enable shared KV tiles for eligible prompt batches on SM 7.5 GPUs with at least 68 SMs. The v0.3.0 tag requires exactly 72. [GarminChen (#3)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/3) tested a 22 GB RTX 2080 Ti on Linux. With tiles enabled, the initial request took 21.5 s instead of 23.4 s at 32K and 110.9 s instead of 119.5 s at 128K. The TITAN RTX path is unchanged.
 - Document [how to check which KV kernels ran](docs/architecture.md#checking-shared-kv-tiles). Thanks to [Joemxes (#1)](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/1) for the Windows build and recall tests and [DUdotHack (#2)](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/2#issuecomment-8170097985) for comparing v0.2.0 and v0.3.0 on the Tesla T40.
 

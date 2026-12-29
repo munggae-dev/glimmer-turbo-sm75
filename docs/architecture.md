@@ -1,6 +1,6 @@
 # Turing port notes
 
-The build starts with llama.cpp `e922afc6`, applies the three patches from glimmer-turbo `37769c2` in order and then applies [sm75.patch](../patches/sm75.patch). The original DFlash2 tree builder, sampling rules and model template are preserved. GPU code is compiled for SM75 with CUDA Toolkit 12.4. The port has no custom driver or system-level dependency on Ollama.
+The build starts with llama.cpp `e922afc6`, applies the five patches from glimmer-turbo `837b16b` in order and then applies [sm75.patch](../patches/sm75.patch). The original DFlash2 tree builder, sampling rules and model template are preserved. GPU code is compiled for SM75 with CUDA Toolkit 12.4. The port has no custom driver or system-level dependency on Ollama.
 
 ## Matrix operations
 
@@ -35,6 +35,10 @@ The v0.3.0 tag requires compute capability 7.5 and exactly 72 streaming multipro
 For each eligible prompt batch, each layer expands the two KV heads once into temporary tiles. At 64 cells per tile and 27,648 bytes per expanded tile, scratch for the two heads reaches 108 MiB at 128K and 216 MiB at 256K, plus visibility flags. Persistent KV stays in Q8_0. A warp reduces actual cell positions and compares the extrema with each query group. Negative positions mark gaps. Fully hidden tiles skip the load in the attention loop. Mixed tiles still use per-cell masking. This handles wrapped windows without assuming physical order matches token order.
 
 For cacheable text with at least 16,384 tokens, the server also considers snapshots on existing batch boundaries, separated by at least the larger of 8,192 tokens and one ninth of the request length. Existing spacing and checkpoint limits still apply. This spends host memory on sliding-window state within the current slot. The separate RAM prompt cache stays disabled. Changing the document early, switching prompts or unloading the model can lose most reuse. See the [edit measurements](../benchmarks/long-context/README.md).
+
+## Multiple text slots
+
+The [parallel launcher](parallel.md) uses a unified KV pool. Each four-row group can reference a list of 64-cell blocks. The mask still decides which individual cells are visible. When a group crosses a sequence boundary, the batch uses the union of candidate blocks and keeps the per-row mask. The W8 path requires at most one list. Shared expanded tiles require a compact position mask for a single sequence, with cells of other sequences marked hidden. A verification batch with several trees uses the per-sequence tree mask and block lists.
 
 ## Runtime evidence
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# TITAN RTX: one slot is required for branching. Only listen on loopback.
+# One slot by default. Multiple text slots share the same context pool.
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./versions.env
@@ -14,6 +14,28 @@ if [[ ${VISION:-0} == 1 && -z ${BATCH:-} ]]; then batch=512; fi
 prefill=128
 if [[ $batch == 1536 ]]; then prefill=65; fi
 case "$batch" in 512|1024|1536) ;; *) echo "BATCH must be 512, 1024, or 1536" >&2; exit 2;; esac
+slots=${SLOTS:-1}
+ram=${CACHE_RAM:-0}
+export SPEC_TREE_TOTAL=${SPEC_TREE_TOTAL:-32}
+case "$slots" in 1|2|3|4) ;; *) echo 'SLOTS must be 1, 2, 3 or 4' >&2; exit 2;; esac
+case "$SPEC_TREE_TOTAL" in 8|16|24|32|40|48|56|64) ;; *) echo 'SPEC_TREE_TOTAL must be a multiple of 8 from 8 to 64' >&2; exit 2;; esac
+if [[ ! $ram =~ ^(0|[1-9][0-9]{0,3})$ ]] || (( ram > 8192 )); then
+    echo 'CACHE_RAM must be 0..8192 MiB' >&2; exit 2
+fi
+if [[ ($slots != 1 || $ram != 0) && ($mode == stock || ${VISION:-0} == 1) ]]; then
+    echo 'Extra slots and prompt RAM cache require the patched text server' >&2; exit 2
+fi
+parallel=(-np "$slots")
+if (( slots > 1 )); then parallel+=(-kvu); fi
+if (( ram > 0 )); then
+    parallel+=(--cache-ram "$ram" --cache-idle-slots)
+    export GLIMMER_CHAT_CACHE=${GLIMMER_CHAT_CACHE:-1}
+else
+    parallel+=(--cache-ram 0 --no-cache-idle-slots)
+    export GLIMMER_CHAT_CACHE=0
+fi
+case "$GLIMMER_CHAT_CACHE" in 0|1) ;; *) echo 'GLIMMER_CHAT_CACHE must be 0 or 1' >&2; exit 2;; esac
+echo "SM75 slots=$slots tree_total=$SPEC_TREE_TOTAL cache_ram_mib=$ram chat_cache=$GLIMMER_CHAT_CACHE"
 nodes=${NODES:-16}
 export SPEC_TREE_N=0
 export SPEC_TREE_SFX=${SFX:-1}
@@ -70,8 +92,8 @@ current_date=${CHAT_DATE:-$(date +%F)}
 printf 'profile=%s nodes=%s ctx=%s W8=%s bits=%s grow=%s\n' "$mode" "$SPEC_TREE_N" "$ctx" "$GLIMMER_ATTN_W8" "$GGML_CUDA_U4_BITS" "$SPEC_TREE_GROW"
 exec "$runner" --offline --no-ui --host 127.0.0.1 --port "$port" --alias muse-glimmer-1.5-30b \
  -m "$models/$TARGET" -md "$models/$DRAFT" --device CUDA0 --spec-draft-device CUDA0 -ngl 999 -ngld 999 \
- --spec-type draft-dflash2 --spec-draft-n-max 15 -np 1 -fa on -c "$ctx" -ctk q8_0 -ctv q8_0 \
- --fit off -t "${THREADS:-6}" -b "$batch" -ub "$batch" --load-mode mmap --cache-ram 0 --no-cache-idle-slots \
+ --spec-type draft-dflash2 --spec-draft-n-max 15 "${parallel[@]}" -fa on -c "$ctx" -ctk q8_0 -ctv q8_0 \
+ --fit off -t "${THREADS:-6}" -b "$batch" -ub "$batch" --load-mode mmap \
  --jinja --chat-template-file llama.cpp/models/templates/muse-glimmer-1.5.jinja \
  --chat-template-kwargs "{\"current_date\":\"$current_date\",\"reasoning_effort\":\"low\"}" \
  --temp 0 --top-k 64 --top-p 0.95 --min-p 0 --seed 42 -lv 4 "${mm[@]}"
