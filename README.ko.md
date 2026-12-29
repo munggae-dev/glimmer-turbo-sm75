@@ -2,7 +2,7 @@
 
 [English](README.md) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md)
 
-**NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 Linux용 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공합니다.
+**NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 
 **v0.4.0 · 멀티 슬롯 실험 기능** 기본값은 텍스트 슬롯 1개, 문맥 8,192토큰, 호스트 프롬프트 캐시 0MiB입니다. 여러 대화를 받을 때는 모델 한 개가 전체 문맥을 공유합니다. [동시 요청 시험과 설정](docs/parallel.md) · [변경 이력](CHANGELOG.md)
 
@@ -23,7 +23,7 @@ TITAN RTX에서 같은 코딩 요청 36건을 보냈을 때 1·2·3·4슬롯의 
 
 ### v0.2.0
 
-- **RTX 2080 Ti 22 GB, Windows 11** ([Joemxes, #1](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/1)): MSVC 14.44, CUDA 13.5, Ninja로 빌드했습니다. 패치 4개 적용 및 MSVC용 테스트 파일 2개 수정 후 GPU 테스트 5종을 통과했습니다. Q4_K 본체와 INT4-Q4_K 초안의 전체 레이어를 GPU에 올리고 문맥 524,288토큰을 할당했습니다(로딩 직후 VRAM 20,176 MiB). 실제 32,190토큰 입력에서 정보 회수에 성공했으며, 단일 실행 기준 입력 1,463.8 tok/s, 생성 125.6 tok/s를 보고했습니다. 512K 전체 입력, 비전, 동시 요청은 검증하지 않았습니다. Windows 빌드 도구는 아직 병합되지 않았습니다.
+- **RTX 2080 Ti 22 GB, Windows 11** ([Joemxes, #1](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/1)): MSVC 14.44, CUDA 13.5, Ninja로 빌드했습니다. 패치 4개 적용 및 MSVC용 테스트 파일 2개 수정 후 GPU 테스트 5종을 통과했습니다. Q4_K 본체와 INT4-Q4_K 초안의 전체 레이어를 GPU에 올리고 문맥 524,288토큰을 할당했습니다(로딩 직후 VRAM 20,176 MiB). 실제 32,190토큰 입력에서 정보 회수에 성공했으며, 단일 실행 기준 입력 1,463.8 tok/s, 생성 125.6 tok/s를 보고했습니다. 512K 전체 입력, 비전, 동시 요청은 검증하지 않았습니다. 이후 [Windows 빌드 기여(#4)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4)도 참고하세요.
 - **Tesla T40 24 GB, Ubuntu 24.04 (LXC)** ([DUdotHack, #2](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/2)): CUDA 12.4.1, GCC 12.4 환경입니다. 비표준 경로에 설치한 CUDA의 링크 오류는 빌드 전 `LD_LIBRARY_PATH`와 `LIBRARY_PATH`를 모두 CUDA의 `lib64` 디렉터리로 지정해 해결했고 실행 시에도 `LD_LIBRARY_PATH`를 유지했습니다. 문맥 65,536토큰 할당에서 코딩 프롬프트 8개 평균 생성 207.6 tok/s, 입력 처리 2회 약 1,500 tok/s를 기록했습니다. 장면 묘사와 텍스트 추출 등 단일 이미지 비전 시험도 성공했다고 보고했습니다. 텍스트 모드에서 524,288토큰 할당 후 짧은 질문에 답했고, 786,432토큰은 로딩 및 헬스 체크를 통과했습니다. 1,048,576토큰 할당은 메모리 부족으로 실패했습니다. 전체 문맥을 채운 입력 시험은 하지 않았습니다.
 
 세부 환경, 검증 한계와 후속 논의는 각 이슈를 참고하세요. 문맥 할당 크기는 그 길이의 실제 입력을 검증한 결과와 다릅니다.
@@ -44,6 +44,8 @@ v0.2.0 기본값은 지원하는 입력 연산에서 8비트 활성값을 사용
 
 ## 설치
 
+### Linux
+
 Ubuntu 26.04, Ryzen 5 5600, RAM 32 GB, NVIDIA 드라이버 580.196.07, CUDA Toolkit 12.4, GCC/G++ 12, CMake 4.2에서 검증했습니다. Bash, Git, CMake, 호환 C++ 컴파일러, sm_75를 지원하는 nvcc, curl과 GNU coreutils가 필요합니다. CPU에 맞춰 컴파일하므로 사용할 컴퓨터에서 빌드하세요.
 
 먼저 [Meta 모델 카드와 사용 조건](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF)을 확인하세요. 설치기는 고정 버전의 소스를 받아 빌드한 뒤 본체 15.69 GB와 초안 1.88 GB를 내려받아 SHA-256을 확인합니다. 여유 공간은 22 GB 이상을 권장합니다. 루트 권한과 Ollama 설치는 필요 없습니다.
@@ -62,6 +64,50 @@ curl -sS http://127.0.0.1:18279/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"muse-glimmer-1.5-30b","messages":[{"role":"user","content":"캐시 적중률이 무엇인지 두 문장으로 설명해 줘."}],"reasoning_effort":"low","max_tokens":512}'
 ```
+
+### Windows (실험적 지원)
+
+[Joemxes 님의 PR #4](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4)로 v0.4.0 이후 `main` 브랜치에 Windows 네이티브 빌드 도구를 추가했습니다. 기존 v0.4.0 태그에는 들어 있지 않습니다. 현재 빌드 도구에 대한 실험적 지원이며, Windows용 전체 설치기나 Linux와 동일한 기능 보장은 아닙니다.
+
+필요한 환경: Git Bash(Git, curl, GNU coreutils를 사용할 수 있는 Bash), PowerShell 5.1 이상, Visual Studio 2022 C++ Build Tools, CMake, Ninja, `sm_75`를 지원하는 CUDA Toolkit. 고정 패치·스크립트의 줄바꿈을 LF로 유지하기 위해 새 디렉터리에 복제합니다.
+
+Git Bash에서:
+
+```bash
+git clone --config core.autocrlf=false --branch main --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+cd glimmer-turbo-sm75
+./install.sh --prepare-only
+# 필요할 경우 models/의 고정 버전 GGUF 모델 두 개를 다운로드하거나 검증
+./install.sh --models-only
+```
+
+같은 디렉터리의 PowerShell에서:
+
+```powershell
+.\build-win.ps1
+```
+
+스크립트는 `vswhere.exe`와 `CUDA_PATH`로 Visual Studio 및 CUDA를 찾으며 `-VsPath`, `-CudaHome`, `-BuildDir`, `-Jobs`로 변경할 수 있습니다. 소스 패치 해시를 검증하고 [MSVC 테스트 패치](patches/msvc-tests.patch)를 테스트 파일 두 개에만 적용합니다. SM 7.5용 서버와 GPU 테스트 실행 파일을 빌드하고 CUDA 런타임 DLL을 서버 옆에 복사합니다. 자체 검증은 `--version`, `--list-devices`까지이며 GPU 테스트 5종을 자동 실행하지는 않습니다. `-SkipTests`는 테스트 파일 빌드를, `-SkipVerify`는 버전·장치 확인을 생략합니다.
+
+Windows에는 아직 `run.sh`에 해당하는 네이티브 실행 스크립트가 없습니다. 단일 슬롯 텍스트 동작 확인용 실행 예시는 다음과 같습니다. 보고된 설정과 고정 모델 파일명을 사용하며, 경로는 실제 환경에 맞추세요.
+
+```powershell
+.\build-win\bin\llama-server.exe --offline --no-ui --host 127.0.0.1 --port 18280 --alias muse-glimmer-1.5-30b `
+  -m models\Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf -md models\dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf `
+  -ngl 999 -ngld 999 --spec-type draft-dflash2 --spec-draft-n-max 15 `
+  -np 1 -c 8192 -ctk q8_0 -ctv q8_0 -b 1536 -ub 1536 --no-mmproj
+```
+
+별도 PowerShell에서:
+
+```powershell
+$body = @{ model = 'muse-glimmer-1.5-30b'; messages = @(@{ role = 'user'; content = 'Reply with exactly WINDOWS_BUILD_OK' }); max_tokens = 64 } | ConvertTo-Json -Depth 5
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18280/v1/chat/completions' -ContentType 'application/json' -Body $body
+```
+
+위 명령은 동작 확인용 예시이며 유지보수자가 Windows에서 직접 재현한 것은 아닙니다. 네이티브 실행 파일은 Linux 런처의 환경 변수를 자동으로 적용하지 않습니다. 인증을 별도로 구성하기 전에는 로컬 연결만 유지하세요.
+
+**커뮤니티 검증:** Windows 11 Enterprise, VS 2022 Build Tools(MSVC 14.44), CUDA 13.5, RTX 2080 Ti 22 GB. Joemxes 님은 `test-int4`, `test-smallops`, `test-tree`, `test-tree-sampling`, `test-tree-real` 5종 통과와 문맥 8,192토큰 할당에서 실제 160토큰 텍스트 입력에 `WINDOWS_BUILD_OK`가 반환됐다고 보고했습니다. [PR 테스트 기록](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4)을 참고하세요. 비전, 동시 요청, v0.4.0 장문 입력, 패키징된 바이너리와 다른 Windows 도구 체인은 아직 검증하지 않았습니다. Windows 이슈를 제보할 때는 커밋, GPU, OS, CUDA·MSVC 버전과 관련 로그를 함께 알려주세요.
 
 ### 설치 옵션
 
