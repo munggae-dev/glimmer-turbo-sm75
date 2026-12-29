@@ -28,7 +28,9 @@ For the new modes, the server skips context snapshots when a request disables pr
 
 ## Long text in v0.3.0
 
-W8 allows a block to share a KV load across eight query rows. It does not change the number of bits per weight or the reduction partitioning. The launcher enables it for text, with the existing width conditions for tree verification. The shared tile path is restricted to SM 7.5 with 72 SMs, position-based masking, 256–1,536 query rows and up to 4,096 tiles. It selects W8 at 768 tiles or more if the row count is divisible by eight. Other devices can still use the upstream W8 path.
+W8 allows a block to share a KV load across eight query rows. It does not change the number of bits per weight or the reduction partitioning. The launcher enables it for text, with the existing width conditions for tree verification.
+
+The v0.3.0 tag requires compute capability 7.5 and exactly 72 streaming multiprocessors (SMs) for shared KV tiles. On main, [#3](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/3) lowered the threshold to 68 or more SMs. Both versions require position-based masking, 256–1,536 query rows and at most 4,096 tiles per head. The tiled path uses W8 when enabled with at least 768 tiles and a row count divisible by eight. Other batches can still use the upstream W8 path.
 
 For each eligible prompt batch, each layer expands the two KV heads once into temporary tiles. At 64 cells per tile and 27,648 bytes per expanded tile, scratch for the two heads reaches 108 MiB at 128K and 216 MiB at 256K, plus visibility flags. Persistent KV stays in Q8_0. A warp reduces actual cell positions and compares the extrema with each query group. Negative positions mark gaps. Fully hidden tiles skip the load in the attention loop. Mixed tiles still use per-cell masking. This handles wrapped windows without assuming physical order matches token order.
 
@@ -41,6 +43,30 @@ The server records three useful signals. No token contents are needed to count b
 - `glimmer_q4u` reports packed tensors, blocks and bytes saved.
 - `glimmer_verify` reports verification steps, tree batches, total nodes including roots, steps with sibling nodes, and accepted paths using a non-first child. An alternative edge is not a count of extra tokens saved.
 - The CUDA loader reports 53/53 target layers and 6/6 draft layers on the GPU. Some auxiliary buffers remain on the host.
+
+### Checking shared KV tiles
+
+The launcher prints the requested settings before it loads the GPU. Even with `kv_tile=1`, the server checks eligibility for each batch. The standalone `tests/kv.sh` calls the kernels directly, so it checks their output independently of the server's selection.
+
+On Linux with NVIDIA Nsight Systems installed, stop the server and run this from the project root. The [smoke test](../tests/smoke.py) starts its own server, sends a fresh wide prompt and stops it. If your installation leaves raw `.qdstrm` files, put the matching `QdstrmImporter` on your `PATH` first.
+
+```bash
+trace=$(mktemp -d)
+for tile in 1 0; do
+  echo "GLIMMER_KV_TILE=$tile"
+  W8=1 GLIMMER_KV_TILE=$tile nsys profile --trace=cuda --cuda-graph-trace=node \
+    --sample=none --cpuctxsw=none -o "$trace/kv-$tile" python3 tests/smoke.py
+  if [[ ! -f "$trace/kv-$tile.nsys-rep" && -f "$trace/kv-$tile.qdstrm" ]]; then
+    QdstrmImporter -i "$trace/kv-$tile.qdstrm" -o "$trace/kv-$tile.nsys-rep"
+  fi
+  nsys stats --report cuda_gpu_kern_sum --format csv "$trace/kv-$tile.nsys-rep" \
+    | grep -E 'smallops_(expand_kv|attn_expanded|attn_maskfree)'
+done
+```
+
+Look for `smallops_expand_kv` and `smallops_attn_expanded` with tiles on. Neither should appear with tiles off. A trace can also contain `smallops_attn_maskfree` for smaller batches. On a 72-SM TITAN RTX, the smoke test recorded 52 calls to each tiled kernel with tiles on and zero with tiles off. To check the GPU model and SM count, run `SELECT name, smCount FROM TARGET_INFO_GPU` in the SQLite database that `nsys stats` exported under `$trace`.
+
+For timing, repeat the same uncached prompt on fresh servers without profiling. Keep `W8=1` and the checkpoint settings fixed and toggle only `GLIMMER_KV_TILE`. This measures the tile option including its choice of warp count. To measure W8 separately, keep `GLIMMER_KV_TILE=0 GLIMMER_SWA_PERIODIC=0` and compare `W8=0` with `W8=1`.
 
 ## Validation scope
 

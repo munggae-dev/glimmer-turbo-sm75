@@ -1,6 +1,6 @@
 # v0.3.0 · Long text on a TITAN RTX
 
-These measurements compare local builds of the code shipped in this port on one 24 GiB TITAN RTX (72 SMs), Linux, CUDA 12.4, GCC 12. They cover one request at a time. The Windows and other GPU reports in the main guide refer to earlier releases.
+These measurements compare local builds of the code shipped in this port on one 24 GiB TITAN RTX (72 SMs), Linux, CUDA 12.4, GCC 12. They cover one request at a time. See the [community reports](../../README.md#community-tested-configurations) for other GPUs and the version tested on each.
 
 ## Three coding prompts
 

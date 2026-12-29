@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Enable shared KV tiles for eligible prompt batches on SM 7.5 GPUs with at least 68 SMs. The v0.3.0 tag requires exactly 72. [GarminChen (#3)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/3) tested a 22 GB RTX 2080 Ti on Linux. With tiles enabled, the initial request took 21.5 s instead of 23.4 s at 32K and 110.9 s instead of 119.5 s at 128K. The TITAN RTX path is unchanged.
+- Document [how to check which KV kernels ran](docs/architecture.md#checking-shared-kv-tiles). Thanks to [Joemxes (#1)](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/1) for the Windows build and recall tests and [DUdotHack (#2)](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/2#issuecomment-8170097985) for comparing v0.2.0 and v0.3.0 on the Tesla T40.
+
 ## v0.3.0 · 2026-12-29 · Experimental
 
 - Enable W8 attention for eligible text batches. On 72-SM Turing devices, unpack each KV tile once per layer and prompt batch and skip fully hidden tiles. Preserve the existing reduction partitioning and the persistent Q8 cache.

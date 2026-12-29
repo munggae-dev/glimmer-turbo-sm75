@@ -8,9 +8,16 @@ Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. Thi
 
 Three 131,072-token coding requests took **452.9 s combined**, down from 525.0 s with v0.2.0 settings. Pooled prefill rose from **1,008 to 1,226 tokens/s**. All three answers matched byte for byte, including a React build failure. One run per task on a Linux TITAN RTX 24 GiB. [Measurements, limitations and edit test](benchmarks/long-context/README.md)
 
-## Community-tested configurations (v0.2.0)
+## Community-tested configurations
 
 Thanks to the contributors below for testing on additional SM 7.5 hardware. These are independently reported results, not maintainer-verified benchmarks or a guarantee of platform support.
+
+### Current main and v0.3.0
+
+- On a **22 GB RTX 2080 Ti running Linux**, [GarminChen (#3)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/3) tested shared KV tiles on a card with 68 SMs. With tiles enabled, the initial request took about 8% less time at 32K and 7% less at 128K. Both settings returned identical answers in the edit tests. To try the change, use `--branch main` in the clone command below and build in a fresh directory.
+- On a **24 GB Tesla T40 running Ubuntu 24.04 in LXC**, [DUdotHack (#2)](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/2#issuecomment-8170097985) compared v0.2.0 and v0.3.0. For 98,176 input tokens, prefill rose from 1,045 to 1,268 tok/s. A late edit took 12.4 s instead of 94.0 s and reused 86,161 tokens. The comparison covered one run per version and did not isolate the effect of KV tiles.
+
+### v0.2.0
 
 - **RTX 2080 Ti 22 GB, Windows 11** ([Joemxes, #1](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/1)): MSVC 14.44, CUDA 13.5 and Ninja; all four patches applied, and five GPU tests passed after two small MSVC test-file fixes. The server loaded the Q4_K target and INT4-Q4_K draft with full GPU offload at 524,288 allocated tokens (20,176 MiB VRAM after loading). A 32,190-token recall prompt succeeded; the single run reported 1,463.8 tok/s prefill and 125.6 tok/s decode. A full 512K input, vision and concurrent serving were not tested. Windows tooling has not yet been merged.
 - **Tesla T40 24 GB, Ubuntu 24.04 (LXC)** ([DUdotHack, #2](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/2)): CUDA 12.4.1, GCC 12.4. The contributor resolved a linker failure with a non-default CUDA install by setting both `LD_LIBRARY_PATH` and `LIBRARY_PATH` to the toolkit's `lib64` directory before rebuilding, and retained `LD_LIBRARY_PATH` at runtime. At a 65,536-token allocation, text decode averaged 207.6 tok/s across eight coding prompts; two prefill runs were about 1,500 tok/s. The contributor also reported successful single-image vision tests, including text extraction and a rendered scene. Text mode loaded at 524,288 tokens and answered a short prompt; at 786,432 tokens it loaded and passed the health check. Allocation at 1,048,576 tokens failed with out-of-memory. Full-length context filling was not tested.
@@ -74,7 +81,7 @@ Build v0.3.0 in a fresh directory. Reuse existing weights with `MODELS=/absolute
 | NODES | 16 | Maximum verification nodes including the root. Options are 8, 16, 24 and 32 |
 | BATCH | 1536 | Logical and physical batch. Use 512 to reduce scratch space. Vision defaults to 512 |
 | W8 | 1 | Allow eight query rows per block on eligible text attention. Set to 0 to restore the v0.2.0 schedule and disable both options below unless explicitly overridden |
-| GLIMMER_KV_TILE | 1 | Reuse unpacked tiles on 72-SM SM75 GPUs for eligible prompt batches |
+| GLIMMER_KV_TILE | 1 | Share unpacked KV tiles on SM 7.5 GPUs with 68 or more SMs on main, exactly 72 on v0.3.0. [Check which kernels ran](docs/architecture.md#checking-shared-kv-tiles) |
 | GLIMMER_SWA_PERIODIC | 1 | Add in-slot checkpoints for cacheable text prompts of at least 16,384 tokens |
 | GLIMMER_PREFILL_MODE | 8 | Text prefill activation bits. Choose `8`, `12`, `mixed` (8 for FFN up and gate, 12 elsewhere), or `legacy` (Q4_K reconstruction). Vision and stock use legacy settings |
 | GLIMMER_PREFILL_MIN | 65 | Switch to wide prefill at this many rows, minimum 65. Defaults to 128 for batch 512 or 1024. Zero disables the wide path |
