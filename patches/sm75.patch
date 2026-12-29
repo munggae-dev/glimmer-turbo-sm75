@@ -585,7 +585,7 @@
  // sums the parts of head i, undoes the Hadamard rotation of V and applies the sigmoid gate: r = H(VKQ)*sigmoid(gate)
 --- a/ggml/src/ggml-cuda/smallops.cu
 +++ b/ggml/src/ggml-cuda/smallops.cu
-@@ -360,15 +360,21 @@
+@@ -360,15 +360,22 @@
      const cudaStream_t stream = ctx.stream();
      const int n_rows    = qkv.n_rows;
      const int n_batches = K->ne[1]/SO_NB;
@@ -599,10 +599,11 @@
 -    const int n_groups  = (n_rows + attn_w - 1)/attn_w;
 -    const int n_chunks  = so_attn_chunks(n_rows, n_batches);
 +    static const bool kv_enabled = [] { const char * e = getenv("GLIMMER_KV_TILE"); return e && atoi(e) == 1; }();
-+    // Tested on TITAN RTX. At 256K, two heads use at most 216 MiB of
-+    // transient tiles. Small decode batches and tree masks keep their path.
++    // Tested on TITAN RTX (72 SMs) and RTX 2080 Ti (68 SMs). At 256K, two
++    // heads use at most 216 MiB of transient tiles. Small decode batches and
++    // tree masks keep their path.
 +    const auto & device = ggml_cuda_info().devices[ctx.device];
-+    const bool tiled = kv_enabled && device.cc == 750 && device.nsm == 72 && mask_free &&
++    const bool tiled = kv_enabled && device.cc == 750 && device.nsm >= 68 && mask_free &&
 +            n_rows >= 256 && n_rows <= 1536 && n_batches <= 4096;
 +    // Use W4 for short expanded histories. Keep the original chunk count
 +    // to preserve floating-point reduction order regardless of warp count.
@@ -615,7 +616,7 @@
      const int n_heads   = 2*SO_HEADS*n_rows;
      const int n_vec     = (2*SO_HEADS + 4)*n_rows;
  
-@@ -387,10 +393,26 @@
+@@ -387,10 +394,26 @@
              query.ptr, (char *) qkv.k_set->data, (char *) qkv.v_set->data,
              (const int64_t *) qkv.k_set->src[1]->data, (const int64_t *) qkv.v_set->src[1]->data, rope, qkv.eps, n_vec);
          const ggml_cuda_kernel_launch_params params_a(dim3(n_chunks, n_groups, 2), dim3(32*attn_w, 1, 1), 0, stream);
