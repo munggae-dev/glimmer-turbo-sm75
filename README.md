@@ -2,7 +2,7 @@
 
 [한국어](README.ko.md) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
-Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial Linux port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server.
+Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 
 **v0.4.0 · Experimental concurrent text requests.** One model can now serve up to four slots sharing a single context pool. The defaults remain one slot, 8,192 tokens and zero host prompt cache. [Try concurrent requests](docs/parallel.md) · [Changelog](CHANGELOG.md)
 
@@ -23,7 +23,7 @@ Thanks to the contributors below for testing on additional SM 7.5 hardware. Thes
 
 ### v0.2.0
 
-- **RTX 2080 Ti 22 GB, Windows 11** ([Joemxes, #1](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/1)): MSVC 14.44, CUDA 13.5 and Ninja; all four patches applied, and five GPU tests passed after two small MSVC test-file fixes. The server loaded the Q4_K target and INT4-Q4_K draft with full GPU offload at 524,288 allocated tokens (20,176 MiB VRAM after loading). A 32,190-token recall prompt succeeded; the single run reported 1,463.8 tok/s prefill and 125.6 tok/s decode. A full 512K input, vision and concurrent serving were not tested. Windows tooling has not yet been merged.
+- **RTX 2080 Ti 22 GB, Windows 11** ([Joemxes, #1](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/1)): MSVC 14.44, CUDA 13.5 and Ninja; all four patches applied, and five GPU tests passed after two small MSVC test-file fixes. The server loaded the Q4_K target and INT4-Q4_K draft with full GPU offload at 524,288 allocated tokens (20,176 MiB VRAM after loading). A 32,190-token recall prompt succeeded; the single run reported 1,463.8 tok/s prefill and 125.6 tok/s decode. A full 512K input, vision and concurrent serving were not tested. See the later [Windows build contribution (#4)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4).
 - **Tesla T40 24 GB, Ubuntu 24.04 (LXC)** ([DUdotHack, #2](https://github.com/munggae-dev/glimmer-turbo-sm75/issues/2)): CUDA 12.4.1, GCC 12.4. The contributor resolved a linker failure with a non-default CUDA install by setting both `LD_LIBRARY_PATH` and `LIBRARY_PATH` to the toolkit's `lib64` directory before rebuilding, and retained `LD_LIBRARY_PATH` at runtime. At a 65,536-token allocation, text decode averaged 207.6 tok/s across eight coding prompts; two prefill runs were about 1,500 tok/s. The contributor also reported successful single-image vision tests, including text extraction and a rendered scene. Text mode loaded at 524,288 tokens and answered a short prompt; at 786,432 tokens it loaded and passed the health check. Allocation at 1,048,576 tokens failed with out-of-memory. Full-length context filling was not tested.
 
 See the linked issues for setups, test limits and follow-up discussion. These context sizes describe allocation, not validated usable input length.
@@ -43,6 +43,8 @@ On one GPU, the new path processed input **2.80× faster** and reduced total cli
 The v0.2.0 default uses 8-bit activations for eligible prefill operations. Decode remains at 12 bits. Four previously missed tasks passed and two previous passes failed. The runs produced identical final answers and tool calls on 218 of 226 tasks. These are single runs on a small workload. [Results, changed cases and replay instructions](benchmarks/prefill/README.md) · [Earlier v0.1.0 decode comparison](benchmarks/README.md)
 
 ## Build
+
+### Linux
 
 Tested on Ubuntu 26.04, Ryzen 5 5600, 32 GB RAM, driver 580.196.07, CUDA Toolkit 12.4, GCC/G++ 12 and CMake 4.2. The build needs Bash, Git, CMake, a CUDA-compatible C++ compiler, nvcc with sm_75 support, curl and GNU coreutils. Builds use native CPU instructions. Compile on the intended host.
 
@@ -67,21 +69,47 @@ curl -sS http://127.0.0.1:18279/v1/chat/completions \
 
 ### Windows (experimental)
 
-Native Windows builds use MSVC, Ninja and a CUDA Toolkit that still supports `sm_75`. Prepare the pinned sources without compiling first (from Git Bash or another Bash):
+Native Windows build tooling is available on `main` through [Joemxes's PR #4](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4), based on v0.4.0. It is not included in the existing v0.4.0 tag. This is a build-only contribution, not a full Windows installer or a claim of feature parity with Linux.
+
+Requirements: Git Bash (or a Bash environment providing Git, curl and GNU coreutils), PowerShell 5.1+, Visual Studio 2022 C++ Build Tools, CMake, Ninja, and a CUDA Toolkit with `sm_75` support. Use a fresh checkout and keep LF line endings for the pinned patches and scripts.
+
+From Git Bash:
 
 ```bash
+git clone --config core.autocrlf=false --branch main --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+cd glimmer-turbo-sm75
 ./install.sh --prepare-only
+# Download or verify the two pinned GGUF files in models/ if needed:
+./install.sh --models-only
 ```
 
-Then run the build from PowerShell 5.1 or newer:
+From PowerShell in the same checkout:
 
 ```powershell
 .\build-win.ps1
 ```
 
-The script locates Visual Studio 2022 and CUDA with `vswhere.exe` and `CUDA_PATH` (overrides: `-VsPath`, `-CudaHome`, `-BuildDir`, `-Jobs`). It applies [patches/msvc-tests.patch](patches/msvc-tests.patch) for two MSVC test-file portability fixes, configures `build-win/` with `CMAKE_CUDA_ARCHITECTURES=75-real` (falling back to `75`), builds `llama-server` plus the GPU test binaries, copies the CUDA runtime DLLs beside the server and runs `--version` and `--list-devices`. Pass `-SkipTests` or `-SkipVerify` to skip those steps.
+The script locates Visual Studio and CUDA with `vswhere.exe` and `CUDA_PATH` (overrides: `-VsPath`, `-CudaHome`, `-BuildDir`, `-Jobs`). It verifies the source patch digest, applies [patches/msvc-tests.patch](patches/msvc-tests.patch) to two test files, builds `llama-server` and the GPU test executables for SM 7.5, and copies the CUDA runtime DLLs beside the server. It runs `--version` and `--list-devices`; it does not automatically execute the five GPU tests. `-SkipTests` skips building the test executables; `-SkipVerify` skips the version/device checks.
 
-Tested on Windows 11 with Visual Studio 2022 Build Tools (MSVC 14.44), CUDA 13.5 and an RTX 2080 Ti 22 GB: `llama-server`, `test-smallops`, `test-tree`, `test-tree-sampling`, `test-tree-real` and `test-int4` build. The runtime launcher remains `run.sh`; on Windows, invoke `build-win\bin\llama-server.exe` directly with the same runtime flags.
+Windows currently has no native launcher equivalent to `run.sh`. For a minimal single-slot text smoke, use the executable directly. The following is an example using the reported configuration and the pinned model names (adjust file paths as needed):
+
+```powershell
+.\build-win\bin\llama-server.exe --offline --no-ui --host 127.0.0.1 --port 18280 --alias muse-glimmer-1.5-30b `
+  -m models\Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf -md models\dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf `
+  -ngl 999 -ngld 999 --spec-type draft-dflash2 --spec-draft-n-max 15 `
+  -np 1 -c 8192 -ctk q8_0 -ctv q8_0 -b 1536 -ub 1536 --no-mmproj
+```
+
+In a second PowerShell terminal:
+
+```powershell
+$body = @{ model = 'muse-glimmer-1.5-30b'; messages = @(@{ role = 'user'; content = 'Reply with exactly WINDOWS_BUILD_OK' }); max_tokens = 64 } | ConvertTo-Json -Depth 5
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18280/v1/chat/completions' -ContentType 'application/json' -Body $body
+```
+
+These commands are a smoke-test example, not a maintainer-verified reproduction. The native executable does not automatically inherit the environment settings of the Linux launcher. Keep it on loopback unless you arrange authentication.
+
+**Community validation:** Windows 11 Enterprise, VS 2022 Build Tools (MSVC 14.44), CUDA 13.5, RTX 2080 Ti 22 GB. Joemxes reports that `test-int4`, `test-smallops`, `test-tree`, `test-tree-sampling` and `test-tree-real` all passed; the server returned `WINDOWS_BUILD_OK` on a 160-token text prompt with an 8,192-token context allocation. See the [PR test report](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4). Vision, concurrent serving, long-context v0.4.0 behavior, packaged binaries and other Windows toolchains have not been validated. Report Windows issues with the commit, GPU, OS, CUDA/MSVC versions and relevant logs.
 
 ### Existing weights and compiler overrides
 
