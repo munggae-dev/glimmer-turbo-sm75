@@ -1,0 +1,40 @@
+diff --git a/tests/test-smallops.cpp b/tests/test-smallops.cpp
+index 77a7218..f67ab36 100644
+--- a/tests/test-smallops.cpp
++++ b/tests/test-smallops.cpp
+@@ -14,6 +14,14 @@
+ #include <random>
+ #include <vector>
+ 
++// MSVC portability: __builtin_popcount is GCC-only. Same semantics (32-bit popcount).
++#ifdef _MSC_VER
++#include <intrin.h>
++static int popcount32(int x) { return __popcnt(x); }
++#else
++static int popcount32(int x) { return __builtin_popcount(x); }
++#endif
++
+ static void hadamard(double * x, int n) {
+     for (int s = 1; s < n; s *= 2) {
+         for (int i = 0; i < n; ++i) {
+@@ -82,7 +90,7 @@ static void run(ggml_backend_t backend, int n_kv, bool rope, bool tree, int pos0
+         const int n = h->ne[0];
+         std::vector<float> d(n*n);
+         for (int i = 0; i < n*n; ++i) {
+-            d[i] = (__builtin_popcount((i/n) & (i%n)) % 2 ? -1 : 1)/sqrtf(n);
++            d[i] = (popcount32((i/n) & (i%n)) % 2 ? -1 : 1)/sqrtf(n);
+         }
+         ggml_backend_tensor_set(h, d.data(), 0, ggml_nbytes(h));
+     }
+diff --git a/tests/test-tree.cpp b/tests/test-tree.cpp
+index 0f8a72f..4770575 100644
+--- a/tests/test-tree.cpp
++++ b/tests/test-tree.cpp
+@@ -4,6 +4,7 @@
+ #undef main
+ 
+ #include <chrono>
++#include <numeric> // MSVC portability: std::iota is not pulled in transitively there
+ 
+ struct err_t { double worst = 0, sum = 0; int n = 0, argmax_diff = 0;
+     void add(const float * a, const float * b, int n_el, bool argmax) {

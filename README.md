@@ -65,6 +65,24 @@ curl -sS http://127.0.0.1:18279/v1/chat/completions \
   -d '{"model":"muse-glimmer-1.5-30b","messages":[{"role":"user","content":"Explain cache locality in two sentences."}],"reasoning_effort":"low","max_tokens":512}'
 ```
 
+### Windows (experimental)
+
+Native Windows builds use MSVC, Ninja and a CUDA Toolkit that still supports `sm_75`. Prepare the pinned sources without compiling first (from Git Bash or another Bash):
+
+```bash
+./install.sh --prepare-only
+```
+
+Then run the build from PowerShell 5.1 or newer:
+
+```powershell
+.\build-win.ps1
+```
+
+The script locates Visual Studio 2022 and CUDA with `vswhere.exe` and `CUDA_PATH` (overrides: `-VsPath`, `-CudaHome`, `-BuildDir`, `-Jobs`). It applies [patches/msvc-tests.patch](patches/msvc-tests.patch) for two MSVC test-file portability fixes, configures `build-win/` with `CMAKE_CUDA_ARCHITECTURES=75-real` (falling back to `75`), builds `llama-server` plus the GPU test binaries, copies the CUDA runtime DLLs beside the server and runs `--version` and `--list-devices`. Pass `-SkipTests` or `-SkipVerify` to skip those steps.
+
+Tested on Windows 11 with Visual Studio 2022 Build Tools (MSVC 14.44), CUDA 13.5 and an RTX 2080 Ti 22 GB: `llama-server`, `test-smallops`, `test-tree`, `test-tree-sampling`, `test-tree-real` and `test-int4` build. The runtime launcher remains `run.sh`; on Windows, invoke `build-win\bin\llama-server.exe` directly with the same runtime flags.
+
 ### Existing weights and compiler overrides
 
 - Put the exact GGUF files named in [versions.env](versions.env) under `models/`, or use the same `MODELS=/path/to/ggufs` for installation and launch. Set `OFFLINE=1` to disable missing model downloads. Initial source checkout still uses GitHub.
