@@ -1,5 +1,7 @@
 # TITAN RTX measurements
 
+**v0.5.0** · [Shared prefix length, concurrent batch times and single-slot quality](prefix/README.md)
+
 [Concurrent text serving on TITAN RTX](parallel/README.md) covers the v0.4.0 slot comparison, response latency and quality checks.
 
 **v0.3.0** · [128K coding and document edits](long-context/README.md)

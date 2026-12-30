@@ -4,7 +4,11 @@
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 
-**v0.4.0 · Experimental concurrent text requests.** One model can now serve up to four slots sharing a single context pool. The defaults remain one slot, 8,192 tokens and zero host prompt cache. [Try concurrent requests](docs/parallel.md) · [Changelog](CHANGELOG.md)
+**v0.5.0 · Reuse a shared prompt prefix across concurrent requests.** The largest measured reduction was **67.3% in time to finish four requests** (25.526 → 8.335 s versus v0.4.0). This was one run on a Linux TITAN RTX with four simultaneous requests, each sharing the first **7,675 of 8,192 input tokens**. Four different 4K documents took only 1.6% less time on average. A single request cannot use this feature.
+
+The default is still one slot. With 2–4 optimized text slots, `run.sh` enables prefix copying when prompts match from the start and the first request is still processing its input. Set `GLIMMER_PREFIX_COPY=0` to opt out. Single-slot early reuse is a separate experiment, off by default. [Measured cases and limitations](benchmarks/prefix/README.md) · [Configuration](docs/parallel.md)
+
+**v0.4.0 · Concurrent text requests**
 
 [Concurrent request measurements](benchmarks/parallel/README.md) on one TITAN RTX reached **141.8, 212.5, 238.7 and 270.8 aggregate output tokens/s** with one through four slots. This includes the prompt time for 36 fixed-length coding requests per setting. Per-client generation slowed as concurrency rose. Concurrent batching changed some answers in a separate quality test.
 
@@ -51,7 +55,7 @@ Tested on Ubuntu 26.04, Ryzen 5 5600, 32 GB RAM, driver 580.196.07, CUDA Toolkit
 Review [Meta's model card, license and usage policy](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) before downloading. The installer fetches pinned source revisions, builds the server and tests, then downloads and verifies the 15.69 GB target and 1.88 GB draft model. Allow at least 22 GB of free storage. No root privileges or Ollama installation are required.
 
 ```bash
-git clone --branch v0.4.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --branch v0.5.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh
 ./run.sh
@@ -69,14 +73,14 @@ curl -sS http://127.0.0.1:18279/v1/chat/completions \
 
 ### Windows (experimental)
 
-Native Windows build tooling is available on `main` through [Joemxes's PR #4](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4), based on v0.4.0. It is not included in the existing v0.4.0 tag. This is a build-only contribution, not a full Windows installer or a claim of feature parity with Linux.
+v0.5.0 includes the native Windows build tools from [Joemxes's PR #4](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4). The contributor tested the build on the v0.4.0 codebase. Windows users launch the server manually. The v0.5.0 prefix measurements cover Linux only.
 
 Requirements: Git Bash (or a Bash environment providing Git, curl and GNU coreutils), PowerShell 5.1+, Visual Studio 2022 C++ Build Tools, CMake, Ninja, and a CUDA Toolkit with `sm_75` support. Use a fresh checkout and keep LF line endings for the pinned patches and scripts.
 
 From Git Bash:
 
 ```bash
-git clone --config core.autocrlf=false --branch main --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --config core.autocrlf=false --branch v0.5.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh --prepare-only
 # Download or verify the two pinned GGUF files in models/ if needed:
@@ -129,11 +133,15 @@ Start with `SLOTS=3 CTX=262144 ./run.sh` and run `python3 tests/parallel.py --sl
 
 For chat switching, add `CACHE_RAM=2048` to allow saved prompts in host memory. The default is zero. The same-slot edit checkpoints work independently. Slots share the server and provide no access control. Use trusted clients only.
 
+For requests that share a long document at the start, set `cache_prompt: true` on each request. Later matches after a different token do not count. For an independent comparison, restart with `SLOTS=4 GLIMMER_PREFIX_COPY=0 CTX=262144 ./run.sh`. The launcher defaults apply to `run.sh`. When launching the patched server directly, set `GLIMMER_PREFIX_COPY=1` explicitly with unified KV and 2–4 slots.
+
 ### Runtime knobs
 
 | Variable | Default | Purpose |
 |---|---|---|
 | SLOTS | 1 | One to four text slots. Multiple slots use unified KV |
+| GLIMMER_PREFIX_COPY | 1 for 2–4 optimized text slots | Copy an exact prefix from a request still processing input. Set to 0 to disable |
+| GLIMMER_SWA_EARLY | 0 | Opt into extra reuse and an early sliding-window checkpoint with one slot. Output can change (211/226 vs 214/226 in the [local test](benchmarks/prefix/README.md)) |
 | SPEC_TREE_TOTAL | 32 | Target node budget across active trees. Reserve at least eight nodes per active tree |
 | CACHE_RAM | 0 | Host prompt cache limit in MiB, 0 through 8192. Zero disables it |
 | GLIMMER_CHAT_CACHE | 1 with RAM cache | Keep chats with a shared prompt. Set to 0 for the previous cache rules |
@@ -141,7 +149,7 @@ For chat switching, add `CACHE_RAM=2048` to allow saved prompts in host memory. 
 | NODES | 16 | Maximum verification nodes including the root. Options are 8, 16, 24 and 32 |
 | BATCH | 1536 | Logical and physical batch. Use 512 to reduce scratch space. Vision defaults to 512 |
 | W8 | 1 | Allow eight query rows per block on eligible text attention. Set to 0 to restore the v0.2.0 schedule and disable both options below unless explicitly overridden |
-| GLIMMER_KV_TILE | 1 | Share unpacked KV tiles on SM 7.5 GPUs with 68 or more SMs in v0.4.0, exactly 72 in v0.3.0. [Check which kernels ran](docs/architecture.md#checking-shared-kv-tiles) |
+| GLIMMER_KV_TILE | 1 | Share unpacked KV tiles on SM 7.5 GPUs with 68 or more SMs since v0.4.0, exactly 72 in v0.3.0. [Check which kernels ran](docs/architecture.md#checking-shared-kv-tiles) |
 | GLIMMER_SWA_PERIODIC | 1 | Add in-slot checkpoints for cacheable text prompts of at least 16,384 tokens |
 | GLIMMER_PREFILL_MODE | 8 | Text prefill activation bits. Choose `8`, `12`, `mixed` (8 for FFN up and gate, 12 elsewhere), or `legacy` (Q4_K reconstruction). Vision and stock use legacy settings |
 | GLIMMER_PREFILL_MIN | 65 | Switch to wide prefill at this many rows, minimum 65. Defaults to 128 for batch 512 or 1024. Zero disables the wide path |
@@ -159,9 +167,10 @@ python3 tests/smoke.py
 python3 tests/check_results.py
 python3 tests/check_long_results.py
 python3 tests/check_parallel.py
+python3 tests/check_prefix.py
 ```
 
-The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test covers expanded tiles, interleaved per-sequence block lists, partially filled row groups and empty lists. The last three commands check the published tables without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
+The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test covers expanded tiles, interleaved per-sequence block lists, partially filled row groups and empty lists. The last four commands check the published tables without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
 
 ## Credits and license
 

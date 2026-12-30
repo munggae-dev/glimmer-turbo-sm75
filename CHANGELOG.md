@@ -1,8 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.5.0 · 2026-12-30 · Experimental
 
-- Merge [Joemxes's Windows build tooling (#4)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4): experimental native PowerShell build and two MSVC test portability fixes. On Windows 11/MSVC 14.44/CUDA 13.5/RTX 2080 Ti 22 GB, the contributor reports all five GPU test executables and a minimal text server request passing. The maintainer has not independently reproduced Windows; vision, concurrency and long-context behavior on v0.4.0 remain unverified. See [Windows build instructions](README.md#windows-experimental). No new release tag or binary is included.
+- Reuse exact input prefixes between overlapping text requests. The Linux launcher enables this on 2–4 optimized text slots. Set `GLIMMER_PREFIX_COPY=0` to disable it. One slot, an 8,192-token context and zero host prompt cache remain the defaults.
+- **Best measured batch time reduction of 67.3%** versus v0.4.0 on a TITAN RTX. Four simultaneous 8,192-token prompts shared the first 7,675 tokens (25.526 → 8.335 s, one trial). Four different 4K documents took 1.6% less time on average. Four-slot throughput with caching disabled fell 4.0% in a separate fixed-output test. [Measurements and limits](benchmarks/prefix/README.md)
+- Add optional single-slot reuse with `GLIMMER_SWA_EARLY=1`. The default matched v0.4.0 on all 226 final answers, tool calls and stop reasons. Opting in reduced the score from 214 to 211. Use a fresh build directory with the same model files.
+
+- Include [Joemxes's Windows build tooling (#4)](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4) and two MSVC test portability fixes. On the v0.4.0 codebase, the contributor ran five GPU tests and a minimal server request on Windows 11, MSVC 14.44, CUDA 13.5 and an RTX 2080 Ti 22 GB. Windows support remains experimental. The v0.5.0 measurements are Linux-only. [Windows build instructions](README.md#windows-experimental)
 
 ## v0.4.0 · 2026-12-29 · Experimental
 

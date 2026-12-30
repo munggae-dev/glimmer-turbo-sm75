@@ -63,6 +63,15 @@ export GLIMMER_ATTN_W8=${W8:-$text_opt}
 if [[ $GLIMMER_ATTN_W8 == 0 ]]; then text_opt=0; fi
 export GLIMMER_KV_TILE=${GLIMMER_KV_TILE:-$text_opt}
 export GLIMMER_SWA_PERIODIC=${GLIMMER_SWA_PERIODIC:-$text_opt}
+# Keep the original one-slot policy unless explicitly requested. The server
+# also checks the model pair, private sequence state and per-request caching.
+export GLIMMER_SWA_EARLY=${GLIMMER_SWA_EARLY:-0}
+export GLIMMER_PREFIX_COPY=${GLIMMER_PREFIX_COPY:-$text_opt}
+case "$GLIMMER_SWA_EARLY" in 0|1) ;; *) echo 'GLIMMER_SWA_EARLY must be 0 or 1' >&2; exit 2;; esac
+case "$GLIMMER_PREFIX_COPY" in 0|1) ;; *) echo 'GLIMMER_PREFIX_COPY must be 0 or 1' >&2; exit 2;; esac
+if [[ $slots != 1 || $prompt_mode == legacy ]]; then GLIMMER_SWA_EARLY=0; fi
+if [[ $slots == 1 || $prompt_mode == legacy ]]; then GLIMMER_PREFIX_COPY=0; fi
+echo "SM75 prefix_copy=$GLIMMER_PREFIX_COPY swa_early=$GLIMMER_SWA_EARLY"
 echo "SM75 kv_tile=$GLIMMER_KV_TILE swa_periodic=$GLIMMER_SWA_PERIODIC"
 echo "SM75 prefill_mode=$prompt_mode prefill_min=$GLIMMER_PREFILL_MIN batch=$batch"
 case "$mode" in

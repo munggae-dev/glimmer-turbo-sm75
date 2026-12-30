@@ -4,7 +4,11 @@
 
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 
-**v0.4.0 · 멀티 슬롯 실험 기능** 기본값은 텍스트 슬롯 1개, 문맥 8,192토큰, 호스트 프롬프트 캐시 0MiB입니다. 여러 대화를 받을 때는 모델 한 개가 전체 문맥을 공유합니다. [동시 요청 시험과 설정](docs/parallel.md) · [변경 이력](CHANGELOG.md)
+**v0.5.0 · 동시 요청의 공통 입력 재사용**. Linux TITAN RTX 한 장에서 4슬롯으로 동시에 보낸 네 요청의 **전체 완료 시간이 최대 67.3% 단축**됐습니다. 입력 8,192토큰 중 앞 7,675토큰이 같은 조건을 한 번 측정한 결과로, v0.4.0의 25.526초에서 8.335초로 줄었습니다. 서로 다른 4K 문서 네 개에서는 평균 1.6% 단축됐습니다. 단일 요청에는 이 기능이 작동하지 않습니다.
+
+기본값은 여전히 1슬롯입니다. `run.sh`는 최적화된 텍스트 2~4슬롯에서 다른 요청이 아직 읽고 있는 입력의 동일한 앞부분을 재사용합니다. `GLIMMER_PREFIX_COPY=0`으로 끌 수 있습니다. 별도의 1슬롯 조기 재사용은 실험 옵션이며 기본적으로 꺼져 있습니다. [조건별 측정과 한계](benchmarks/prefix/README.md) · [설정 안내](docs/parallel.md)
+
+**v0.4.0 · 멀티 슬롯 동시 요청**
 
 TITAN RTX에서 같은 코딩 요청 36건을 보냈을 때 1·2·3·4슬롯의 합산 출력 처리량은 각각 **141.8·212.5·238.7·270.8 tok/s**였습니다. 입력 처리 시간도 포함했습니다. 동시 요청 수가 늘면 개별 응답은 느려졌고 별도 채점 시험에서 일부 답이 달라졌습니다. [동시 요청 측정값과 검증 범위](benchmarks/parallel/README.md)
 
@@ -51,7 +55,7 @@ Ubuntu 26.04, Ryzen 5 5600, RAM 32 GB, NVIDIA 드라이버 580.196.07, CUDA Tool
 먼저 [Meta 모델 카드와 사용 조건](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF)을 확인하세요. 설치기는 고정 버전의 소스를 받아 빌드한 뒤 본체 15.69 GB와 초안 1.88 GB를 내려받아 SHA-256을 확인합니다. 여유 공간은 22 GB 이상을 권장합니다. 루트 권한과 Ollama 설치는 필요 없습니다.
 
 ```bash
-git clone --branch v0.4.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --branch v0.5.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh
 ./run.sh
@@ -67,14 +71,14 @@ curl -sS http://127.0.0.1:18279/v1/chat/completions \
 
 ### Windows (실험적 지원)
 
-[Joemxes 님의 PR #4](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4)로 v0.4.0 이후 `main` 브랜치에 Windows 네이티브 빌드 도구를 추가했습니다. 기존 v0.4.0 태그에는 들어 있지 않습니다. 현재 빌드 도구에 대한 실험적 지원이며, Windows용 전체 설치기나 Linux와 동일한 기능 보장은 아닙니다.
+v0.5.0에는 [Joemxes 님의 PR #4](https://github.com/munggae-dev/glimmer-turbo-sm75/pull/4)로 추가된 Windows 네이티브 빌드 도구가 포함됩니다. 기여자는 v0.4.0 기반 코드에서 빌드를 검증했습니다. Windows에서는 서버를 직접 실행합니다. 이번 v0.5.0의 공통 입력 재사용은 Linux에서만 측정했습니다.
 
 필요한 환경: Git Bash(Git, curl, GNU coreutils를 사용할 수 있는 Bash), PowerShell 5.1 이상, Visual Studio 2022 C++ Build Tools, CMake, Ninja, `sm_75`를 지원하는 CUDA Toolkit. 고정 패치·스크립트의 줄바꿈을 LF로 유지하기 위해 새 디렉터리에 복제합니다.
 
 Git Bash에서:
 
 ```bash
-git clone --config core.autocrlf=false --branch main --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --config core.autocrlf=false --branch v0.5.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh --prepare-only
 # 필요할 경우 models/의 고정 버전 GGUF 모델 두 개를 다운로드하거나 검증
@@ -127,11 +131,15 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18280/v1/chat/completions'
 
 대화를 자주 전환한다면 `CACHE_RAM=2048`을 추가해 호스트 메모리에 프롬프트를 저장할 수 있습니다. 기본값은 0입니다. 같은 슬롯 안의 문서 수정용 체크포인트는 별도로 동작합니다. 슬롯은 접근 권한을 분리하지 않으므로 신뢰하는 클라이언트만 사용하세요.
 
+같은 문서로 시작하는 각 요청에 `cache_prompt: true`를 설정하세요. 중간에 다른 토큰이 나오면 그 이후에 다시 같은 내용이 나와도 공통 구간에 포함되지 않습니다. 기능을 끄고 비교하려면 `SLOTS=4 GLIMMER_PREFIX_COPY=0 CTX=262144 ./run.sh`로 다시 실행하세요. 아래 기본값은 `run.sh` 기준입니다. 패치된 서버를 직접 실행할 때는 통합 KV와 2~4슬롯에 `GLIMMER_PREFIX_COPY=1`을 명시하세요.
+
 ### 실행 설정
 
 | 환경 변수 | 기본값 | 설명 |
 |---|---|---|
 | SLOTS | 1 | 텍스트 슬롯 1~4개. 2개부터 통합 KV 캐시 사용 |
+| GLIMMER_PREFIX_COPY | 최적화된 텍스트 2~4슬롯에서 1 | 입력 처리 중인 요청에서 일치하는 앞부분을 복원. 0으로 비활성화 |
+| GLIMMER_SWA_EARLY | 0 | 1슬롯에서 추가 재사용 및 조기 체크포인트를 켜는 실험 옵션. [로컬 시험](benchmarks/prefix/README.md)에서 정답 수가 214/226에서 211/226으로 바뀜 |
 | SPEC_TREE_TOTAL | 32 | 동시 생성 트리의 노드 예산. 슬롯당 최소 8개를 위한 공간이 필요함 |
 | CACHE_RAM | 0 | 호스트 프롬프트 캐시 상한 0~8192MiB. 0이면 꺼짐 |
 | GLIMMER_CHAT_CACHE | RAM 캐시 사용 시 1 | 공통 프롬프트의 대화 상태 관리. 기존 정책과 비교할 때 0 |
@@ -139,7 +147,7 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18280/v1/chat/completions'
 | NODES | 16 | 루트 포함 최대 노드 수. 8, 16, 24, 32 중 선택 |
 | BATCH | 1536 | 논리·물리 배치. 비전 기본값은 512 |
 | W8 | 1 | 조건에 맞는 텍스트 어텐션에서 블록당 8행 허용. 0으로 두면 아래 두 설정도 별도로 지정하지 않는 한 꺼짐 |
-| GLIMMER_KV_TILE | 1 | SM 7.5 GPU에서 조건에 맞는 입력의 KV 타일 공유. v0.4.0은 SM 68개 이상, v0.3.0은 정확히 72개일 때 사용. [실행된 커널 확인법](docs/architecture.md#checking-shared-kv-tiles) |
+| GLIMMER_KV_TILE | 1 | SM 7.5 GPU에서 조건에 맞는 입력의 KV 타일 공유. v0.4.0부터 SM 68개 이상, v0.3.0은 정확히 72개일 때 사용. [실행된 커널 확인법](docs/architecture.md#checking-shared-kv-tiles) |
 | GLIMMER_SWA_PERIODIC | 1 | 캐시가 허용된 16,384토큰 이상 텍스트에 슬롯 내 체크포인트 추가 |
 | GLIMMER_PREFILL_MODE | 8 | 텍스트 입력 활성값 정밀도. `8`, `12`, `mixed`(FFN up·gate 8비트, 나머지 12비트), `legacy`(Q4_K 복원). 비전과 stock은 기존 설정 사용 |
 | GLIMMER_PREFILL_MIN | 65 | 큰 입력 연산으로 전환할 행 수. 최소 65, 배치 512와 1024에서는 기본 128. 0은 큰 입력 전용 경로 비활성화 |
@@ -157,9 +165,10 @@ python3 tests/smoke.py
 python3 tests/check_results.py
 python3 tests/check_long_results.py
 python3 tests/check_parallel.py
+python3 tests/check_prefix.py
 ```
 
-두 번째 명령은 기본 서버를 띄워 연속 대화와 캐시 재사용, 새 입력 처리, GPU 배치, 압축 가중치, 트리 분기를 확인한 뒤 종료합니다. KV 시험은 타일 경로와 대화별 블록 목록, 마지막 일부 행과 빈 목록을 검사합니다. 마지막 세 명령은 GPU 없이 공개 표를 재검산합니다. [벤치마크 실행법](benchmarks/README.md)도 참고하세요.
+두 번째 명령은 기본 서버를 띄워 연속 대화와 캐시 재사용, 새 입력 처리, GPU 배치, 압축 가중치, 트리 분기를 확인한 뒤 종료합니다. KV 시험은 타일 경로와 대화별 블록 목록, 마지막 일부 행과 빈 목록을 검사합니다. 마지막 네 명령은 GPU 없이 공개 표를 재검산합니다. [벤치마크 실행법](benchmarks/README.md)도 참고하세요.
 
 ## 출처와 라이선스
 

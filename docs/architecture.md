@@ -40,6 +40,14 @@ For cacheable text with at least 16,384 tokens, the server also considers snapsh
 
 The [parallel launcher](parallel.md) uses a unified KV pool. Each four-row group can reference a list of 64-cell blocks. The mask still decides which individual cells are visible. When a group crosses a sequence boundary, the batch uses the union of candidate blocks and keeps the per-row mask. The W8 path requires at most one list. Shared expanded tiles require a compact position mask for a single sequence, with cells of other sequences marked hidden. A verification batch with several trees uses the per-sequence tree mask and block lists.
 
+## Prompt prefix reuse
+
+The launcher enables cross-slot copies on optimized multi-slot text runs. The patch checks for a matching Muse Glimmer and DFlash2 pair with sliding windows, a unified KV pool, and 2–4 slots. Each request must allow caching. A donor must have an exact common prefix long enough to save at least 256 tokens beyond what the receiver has. An already processed boundary cannot be rewound for another request.
+
+The server splits input processing at the agreed boundary, saves the target and draft sequence state in host memory and restores independent cells for each receiver. An identical prompt retains its last token for logits. The server rechecks the donor task ID and input position. If the donor is cancelled or the state is unusable, the receiver can evaluate its prompt independently. A successful copy is independent of later donor cancellation.
+
+In a single slot, optional `GLIMMER_SWA_EARLY=1` checks both live sliding windows for cacheable text shorter than 16,384 tokens. When a prompt extends at least one microbatch beyond the first window, the server can save an extra checkpoint on an existing boundary before that window rolls over. In the 4K test this stored 66.9 MiB at token 1,682. The setting also changes direct reuse for short prompts and can change answers. [Quality and timings](../benchmarks/prefix/README.md)
+
 ## Runtime evidence
 
 The server records three useful signals. No token contents are needed to count branches.

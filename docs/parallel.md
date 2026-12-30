@@ -28,11 +28,21 @@ CTX=262144 SLOTS=3 MODE=tree CACHE_RAM=2048 ./run.sh
 
 The last run allows up to 2,048 MiB for saved prompts in host memory. Its benefit depends on repeated histories. The fixed-length requests explicitly disable prompt reuse. Test the cache separately by switching among chats with a common system message, then returning to a previous chat. Check `timings.cache_n` alongside the answer. A similar system message alone should not cause the server to restore a large unrelated chat.
 
+## Reusing a common document
+
+On v0.5.0, `SLOTS=4 CTX=262144 ./run.sh` enables cross-slot prefix copying for optimized text. Submit concurrent chat completions with `"cache_prompt": true`. Put shared material first. Different system messages or an early user-specific value shorten the reusable run of tokens. The source request needs to be processing input when the next request can use its state. The server evaluates a private suffix for each recipient.
+
+Look for `glimmer_prefix_copy=1` at startup and `glimmer_prefix restored` in the server log. Check the actual count in `timings.cache_n`. To compare with copying disabled, restart with `SLOTS=4 CTX=262144 GLIMMER_PREFIX_COPY=0 ./run.sh`. The default one-slot server cannot copy from another slot. On the [four-client benchmark](../benchmarks/prefix/README.md), the best batch-time reduction of 67.3% required a shared 7,675-token prefix. Different 4K documents saw a 1.6% difference.
+
+Copying uses temporary host memory even when `CACHE_RAM=0`. The largest measured transfer for 7,675 tokens needed about 133 MiB. Clients on the same server must trust each other. Disable copying for independent workloads that must avoid cross-request reuse.
+
 ## Controls
 
 | Setting | Default | Effect |
 |---|---:|---|
 | `SLOTS` | 1 | One to four text slots. The launcher enables unified KV automatically above one. |
+| `GLIMMER_PREFIX_COPY` | 1 for 2–4 optimized text slots | Reuse an identical leading sequence from an active request. Set to 0 to opt out. |
+| `GLIMMER_SWA_EARLY` | 0 | Extra reuse within a single slot. May change outputs. |
 | `SPEC_TREE_TOTAL` | 32 | Target number of nodes across the active draft trees. Multiples of eight from 8 through 64. The server reserves at least eight per generating slot when space allows. |
 | `NODES` | 16 | Per-tree cap. Actual trees may be smaller. |
 | `CACHE_RAM` | 0 | Host prompt cache limit in MiB from 0 through 8192. Zero disables this cache. Per-slot SWA checkpoints and model buffers use additional memory. |
