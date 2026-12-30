@@ -2,6 +2,10 @@
 
 [English](README.md) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md)
 
+[![TITAN RTX에서 세 요청을 차례로 보낸 실측 기록. 기본 Glimmer 25.72초, Turbo v0.5.0 10.19초.](benchmarks/demo/speed.gif)](benchmarks/demo/README.md)
+
+**1슬롯에서 고정 길이 코딩 요청 3개를 순서대로 처리한 결과**입니다. 입력 처리까지 포함해 Ollama에 포함된 기본 llama-server는 59.7 tok/s, Turbo v0.5.0은 150.8 tok/s였습니다. 동일한 가중치와 DFlash2를 사용하고 입력 재사용을 껐습니다. 실행기별 1회 실측을 3배속으로 재생합니다. 출력 길이는 같고 생성된 내용은 달랐습니다. [실측 기록과 재현 방법](benchmarks/demo/README.md)
+
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 
 **v0.5.0 · 동시 요청의 공통 입력 재사용**. Linux TITAN RTX 한 장에서 4슬롯으로 동시에 보낸 네 요청의 **전체 완료 시간이 최대 67.3% 단축**됐습니다. 입력 8,192토큰 중 앞 7,675토큰이 같은 조건을 한 번 측정한 결과로, v0.4.0의 25.526초에서 8.335초로 줄었습니다. 서로 다른 4K 문서 네 개에서는 평균 1.6% 단축됐습니다. 단일 요청에는 이 기능이 작동하지 않습니다.

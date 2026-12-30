@@ -1,5 +1,7 @@
 # TITAN RTX measurements
 
+[Single-client token replay](demo/README.md) compares stock Glimmer with the full v0.5.0 port on three fixed-length requests, with DFlash2 on both sides and prompt reuse disabled.
+
 **v0.5.0** · [Shared prefix length, concurrent batch times and single-slot quality](prefix/README.md)
 
 [Concurrent text serving on TITAN RTX](parallel/README.md) covers the v0.4.0 slot comparison, response latency and quality checks.

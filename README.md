@@ -2,6 +2,10 @@
 
 [한국어](README.ko.md) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
+[![Real token timings for three sequential requests on a TITAN RTX. Stock Glimmer took 25.72 seconds and Turbo v0.5.0 took 10.19 seconds.](benchmarks/demo/speed.gif)](benchmarks/demo/README.md)
+
+**One slot, three fixed-length coding prompts.** The stock llama-server bundled with Ollama delivered 59.7 tok/s and Turbo v0.5.0 delivered 150.8 tok/s, including prompt time. Both used DFlash2 and the same weights with prompt reuse off. This 3× replay shows one run per engine. The generated texts differed. [Timings and reproduction](benchmarks/demo/README.md)
+
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 
 **v0.5.0 · Reuse a shared prompt prefix across concurrent requests.** The largest measured reduction was **67.3% in time to finish four requests** (25.526 → 8.335 s versus v0.4.0). This was one run on a Linux TITAN RTX with four simultaneous requests, each sharing the first **7,675 of 8,192 input tokens**. Four different 4K documents took only 1.6% less time on average. A single request cannot use this feature.
