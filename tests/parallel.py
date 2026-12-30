@@ -3,7 +3,6 @@
 import argparse
 import concurrent.futures
 import hashlib
-import http.client
 import json
 import os
 import random
@@ -11,13 +10,14 @@ import statistics
 import threading
 import time
 from contextlib import closing
+from http.client import HTTPConnection
 
 MODEL = "muse-glimmer-1.5-30b"
 PORT = int(os.environ.get("PORT", "18279"))
 
 
 def http(path, data=None, stream=None):
-    with closing(http.client.HTTPConnection("127.0.0.1", PORT, timeout=900)) as conn:
+    with closing(HTTPConnection("127.0.0.1", PORT, timeout=900)) as conn:
         payload = json.dumps(data).encode() if data is not None else None
         conn.request("POST" if payload else "GET", path, payload, {"Content-Type": "application/json"})
         response = conn.getresponse()
