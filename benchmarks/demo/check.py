@@ -1,6 +1,8 @@
 """Check the public traces and input identities. No GPU or third-party packages required."""
 
+import ast
 import csv
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -24,7 +26,33 @@ def check(path, inputs):
     return wall
 
 
+def check_chat():
+    replies = []
+    for engine in ("stock", "turbo"):
+        r = json.loads((HERE / f"{engine}-chat.json").read_text())
+        replies.append(r)
+        times = [t for t, _ in r["chunks"]]
+        text = "".join(s for _, s in r["chunks"])
+        assert times == sorted(times) and 0 < times[0] <= times[-1] <= r["finish_us"]
+        assert r["finish_reason"] == "stop" and r["cached_tokens"] == 0 and r["draft_tokens"] > 0
+        assert r["request"]["stream"] and not r["request"]["cache_prompt"]
+        assert r["generated_tokens"] < r["request"]["max_tokens"]
+        assert hashlib.sha256(text.encode()).hexdigest() == r["answer_sha256"]
+        tree = ast.parse(text)
+        assert len(tree.body) == 1 and isinstance(tree.body[0], ast.FunctionDef)
+        assert tree.body[0].name == "search"
+        print(
+            f"{engine}: {len(times)} chunks, first text {times[0] / 1e6:.3f} s, "
+            f"complete {r['finish_us'] / 1e6:.3f} s"
+        )
+    for key in ("input_sha256", "answer_sha256", "request", "input_tokens", "generated_tokens"):
+        assert replies[0][key] == replies[1][key], key
+
+
 if __name__ == "__main__":
+    if not sys.argv[1:]:
+        check_chat()
+    print("Separate 3-prompt fixed-length benchmark")
     with (HERE.parent / "prefix/requests.csv").open() as file:
         inputs = {
             100 * int(r["trial"]): r["input_sha256"]

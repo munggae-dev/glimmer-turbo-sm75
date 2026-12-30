@@ -1,151 +1,175 @@
-"""Render a timing replay from the recorded token arrival times. Requires Pillow and Lato."""
+"""Replay actual chat content deltas. Requires Pillow, Lato, and Ubuntu Mono."""
 
 import bisect
+import io
 import json
+import keyword
+import tokenize
 from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
-DIR = Path(__file__).resolve().parent
-WIDTH, HEIGHT = 1200, 466
-SCALE = 2
-FRAME_MS = 50
-SPEED = 3
-LIGHT, MUTED = "#f2f6ff", "#a8b8d0"
-BG, RULE = "#0d1421", "#283449"
-SLOW, FAST = "#a2baff", "#49eac5"
-TRACK = "#27354a"
+HERE = Path(__file__).resolve().parent
+WIDTH, HEIGHT, SCALE = 1200, 692, 2
+BG, HEADER, RULE = "#0c1421", "#121e2f", "#263448"
+TEXT, DIM, NUMBER = "#ecf2fc", "#a7b8d1", "#697f9d"
+BLUE, MINT = "#a6bcff", "#51eac7"
+ROW_Y, ROW_H, CELL = 178, 38, 18
 
 
-def load(tag):
-    rows = [json.loads(x) for x in (DIR / (tag + ".jsonl")).read_text().splitlines()]
-    assert [r["prompt_index"] for r in rows] == [0, 100, 200]
-    offsets, elapsed = [], 0
-    for r in rows:
-        events = r["arrival_us"]
-        assert r["input_tokens"] == len(events) == r["output_tokens"] == 512
-        assert r["draft_tokens"] > 0 and r["cached_tokens"] == 0
-        assert events == sorted(events) and 0 < events[0] <= events[-1] <= r["finish_us"]
-        offsets.extend(elapsed + t for t in events)
-        elapsed += r["finish_us"]
-    return elapsed, offsets, [r["input_sha256"] for r in rows]
-
-
-STOCK, TURBO = load("stock"), load("turbo")
-assert STOCK[2] == TURBO[2] and STOCK[0] > TURBO[0]
+def pt(*values):
+    return tuple(SCALE * n for n in values)
 
 
 @lru_cache(None)
-def font(size, face):
-    return ImageFont.truetype("Lato-" + face + ".ttf", size * SCALE)
+def font(name, size):
+    return ImageFont.truetype(name + ".ttf", size * SCALE)
 
 
-def pts(*values):
-    return tuple(round(x * SCALE) for x in values)
+def label(draw, x, y, text, size, color=TEXT, face="Lato-Bold", align="l"):
+    draw.text(pt(x, y), text, font=font(face, size), fill=color, anchor=align + "m")
 
 
-def label(draw, x, y, words, size, fill=LIGHT, face="Bold", align="l"):
-    draw.text(pts(x, y), words, font=font(size, face), fill=fill, anchor=align + "m")
+@lru_cache(None)
+def highlight(color, strength):
+    base = ImageColor.getrgb(color)
+    return tuple(round(c + (255 - c) * strength * 0.12) for c in base)
 
 
-def mix(left, right, fraction):
-    return tuple(
-        round(a + (b - a) * fraction) for a, b in zip(ImageColor.getrgb(left), ImageColor.getrgb(right))
-    )
+def syntax(source):
+    """Decorate the code without rewriting the recorded text."""
+    colors = {}
+    for t in tokenize.generate_tokens(io.StringIO(source).readline):
+        if t.type == tokenize.NAME and keyword.iskeyword(t.string):
+            color = "#d4acff"
+        elif t.string in ("search", "len"):
+            color = "#79d6ff"
+        elif t.type == tokenize.NUMBER:
+            color = "#ffca87"
+        else:
+            continue
+        line, col = t.start
+        for c in range(col, t.end[1]):
+            colors[line - 1, c] = color
+    return colors
 
 
-def background():
-    img = Image.new("RGB", pts(WIDTH, HEIGHT), BG)
-    d = ImageDraw.Draw(img)
-    for i in range(HEIGHT * SCALE):
-        d.line((0, i, WIDTH * SCALE, i), fill=mix("#111d2d", "#0b111c", i / (HEIGHT * SCALE)))
-    d.rounded_rectangle(pts(0, 0, WIDTH - 1, HEIGHT - 1), radius=pts(17)[0], outline=RULE, width=2)
-    for start in [39, 59]:
-        d.polygon(
-            pts(start, 42, start + 12, 42, start + 24, 60, start + 12, 78, start, 78, start + 12, 60), FAST
-        )
-    label(d, 102, 57, "Glimmer 1.5 30B", 40, LIGHT, "Black")
-    label(d, 40, 105, "TITAN RTX    /    INT4    /    DFlash2    /    Single slot", 23, MUTED)
-    ratio = STOCK[0] / TURBO[0]
-    label(d, 1160, 54, f"{ratio:.2f}×", 58, FAST, "Black", "r")
-    label(d, 1160, 105, "end-to-end throughput", 23, LIGHT, "Bold", "r")
-    for y in (138, 394):
-        d.line(pts(40, y, 1160, y), fill=RULE, width=SCALE)
-    for j in range(3):
-        label(d, 382 + j * 228, 169, "REQUEST  " + str(j + 1), 16, MUTED, "Heavy", "m")
-    label(d, 40, 169, "ENGINE", 16, MUTED, "Heavy")
-    label(d, 1160, 169, "ELAPSED", 16, MUTED, "Heavy", "r")
-    for record, name, y, accent in (
-        (STOCK, "Stock Glimmer", 235, SLOW),
-        (TURBO, "Turbo v0.5.0", 331, FAST),
-    ):
-        label(d, 40, y - 14, name, 29, LIGHT, "Heavy")
-        label(d, 40, y + 19, f"{len(record[1]) * 1e6 / record[0]:.1f} tok/s", 24, accent, "Heavy")
-    label(d, 40, 430, "512 tokens in + 512 out per request    ·    Prompt cache off", 22, MUTED)
-    d.polygon(pts(985, 420, 985, 440, 1001, 430), FAST)
-    label(d, 1160, 430, "3× playback", 23, LIGHT, "Heavy", "r")
-    return img
+class Reply:
+    def __init__(self, key, name, color, x):
+        self.data = json.loads((HERE / (key + "-chat.json")).read_text())
+        self.name, self.color, self.x = name, color, x
+        self.chunks = self.data["chunks"]
+        self.times = [t for t, _ in self.chunks]
+        self.first, self.end = self.times[0], self.data["finish_us"]
+        self.answer = "".join(s for _, s in self.chunks)
+        assert len(self.answer.splitlines()) <= 12
+        assert max(map(len, self.answer.splitlines())) <= 26
+        self.colors = syntax(self.answer)
 
+    def paint_static(self, draw):
+        x = self.x
+        draw.ellipse(pt(x + 32, 109, x + 46, 123), fill=self.color)
+        label(draw, x + 61, 115, self.name, 31, TEXT, "Lato-Heavy")
+        label(draw, x + 33, 659, "First text", 21, DIM)
+        label(draw, x + 130, 659, f"{self.first / 1e6:.2f} s", 24, self.color, "Lato-Heavy")
+        label(draw, x + 349, 659, "Total time", 21, DIM)
+        label(draw, x + 566, 659, f"{self.end / 1e6:.2f} s", 24, self.color, "Lato-Heavy", "r")
 
-def lane(d, y, accent, record, at):
-    duration, arrivals, _ = record
-    count = bisect.bisect_right(arrivals, at)
-    for j in range(3):
-        x = 274 + j * 228
-        done = max(0, min(512, count - j * 512))
-        rect = pts(x, y - 19, x + 216, y + 19)
-        d.rounded_rectangle(rect, radius=6 * SCALE, fill=TRACK)
+    def paint(self, draw, source_us, display_ms, aligned):
+        x = self.x
+        done = source_us >= self.end
+        k = bisect.bisect_right(self.times, source_us)
+        visible = "".join(text for _, text in self.chunks[:k])
+        lines = visible.split("\n")
         if done:
-            end = x + done * 216 / 512
-            d.rounded_rectangle(
-                pts(x, y - 19, end, y + 19),
-                radius=min(6 * SCALE, round((end - x) * SCALE / 2)),
-                fill=accent,
-            )
-            if done < 512:
-                d.rounded_rectangle(pts(max(x, end - 3), y - 16, end, y + 16), radius=2, fill=LIGHT)
-        for i in range(1, 8):
-            xx = x + i * 27
-            d.line(pts(xx, y + 10, xx, y + 19), fill=BG, width=2 * SCALE)
-        if done == 512:
-            d.line(
-                pts(x + 98, y - 2, x + 105, y + 5, x + 118, y - 8), fill=BG, width=4 * SCALE, joint="curve"
-            )
-    label(
-        d,
-        1160,
-        y - 13,
-        f"{min(at, duration) / 1e6:.2f} s",
-        33,
-        accent if at >= duration else LIGHT,
-        "Heavy",
-        "r",
-    )
-    label(d, 1160, y + 20, f"{count:,} tokens", 20, MUTED, "Bold", "r")
+            label(draw, x + 566, 116, "Done", 21, self.color, "Lato-Heavy", "r")
+            draw.line(pt(x + 489, 116, x + 495, 122, x + 506, 110), fill=self.color, width=3 * SCALE)
+        else:
+            label(draw, x + 566, 116, "Streaming" if k else "Waiting", 21, self.color, "Lato-Bold", "r")
+            y = ROW_Y + (len(lines) - 1) * ROW_H
+            draw.rectangle(pt(x + 2, y - 18, x + 598, y + 18), fill="#17253a" if x == 0 else "#102d32")
+            if k or display_ms % 800 < 500:
+                cx = x + 81 + len(lines[-1]) * CELL
+                draw.rectangle(pt(cx, y - 14, cx + 3, y + 14), fill=self.color)
+        # A short highlight follows new text, without changing when it appears.
+        recent = bisect.bisect_left(self.times, source_us - 16_000) if aligned else k
+        marked = sum(len(text) for _, text in self.chunks[:recent])
+        strength = max(0, 4 - (source_us - self.times[k - 1]) // 4000) if k else 0
+        pos = 0
+        for row, line in enumerate(lines):
+            y = ROW_Y + row * ROW_H
+            label(draw, x + 56, y, str(row + 1), 23, NUMBER, "UbuntuMono-R", "r")
+            for col, ch in enumerate(line):
+                if ch != " ":
+                    color = self.colors.get((row, col), TEXT)
+                    if pos + col >= marked and not done:
+                        color = highlight(color, strength)
+                    label(draw, x + 80 + col * CELL, y, ch, 36, color, "UbuntuMono-R")
+            pos += len(line) + 1
 
 
-def frame(bg, at):
+REPLIES = (Reply("stock", "Stock Glimmer", BLUE, 0), Reply("turbo", "Turbo SM75  v0.5.0", MINT, WIDTH // 2))
+
+
+def background(aligned):
+    canvas = Image.new("RGB", pt(WIDTH, HEIGHT), BG)
+    d = ImageDraw.Draw(canvas)
+    d.rectangle(pt(0, 0, WIDTH, 79), fill=HEADER)
+    d.rectangle(pt(0, 627, WIDTH, HEIGHT), fill=HEADER)
+    for start in (32, 49):
+        d.polygon(
+            pt(start, 25, start + 10, 25, start + 20, 40, start + 10, 55, start, 55, start + 10, 40),
+            fill=MINT,
+        )
+    label(d, 85, 39, "Binary search in Python", 34, TEXT, "Lato-Heavy")
+    caption = "First text aligned    /    0.1× playback" if aligned else "Same start    /    1× playback"
+    label(d, 1167, 40, caption, 24, DIM, "Lato-Bold", "r")
+    for y in (79, 150, 627):
+        d.line(pt(0, y, WIDTH, y), fill=RULE, width=SCALE)
+    d.line(pt(600, 79, 600, HEIGHT), fill=RULE, width=2 * SCALE)
+    for r in REPLIES:
+        r.paint_static(d)
+    return canvas
+
+
+def frame(bg, aligned, ms):
     canvas = bg.copy()
     d = ImageDraw.Draw(canvas)
-    lane(d, 235, SLOW, STOCK, at)
-    lane(d, 331, FAST, TURBO, at)
+    for r in REPLIES:
+        # One clock per captured stream. Never subdivide, synthesize or reorder deltas.
+        source_us = r.first + ms * 100 if aligned else ms * 1000
+        r.paint(d, source_us, ms, aligned)
     return canvas.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
 
 
-def main():
-    bg = background()
-    limit = STOCK[0]
-    times = [limit, *range(0, limit, FRAME_MS * 1000 * SPEED), limit]
-    palette = frame(bg, limit).quantize(colors=192)
-    frames = [frame(bg, t).quantize(palette=palette, dither=Image.Dither.NONE) for t in times]
-    durations = [600] + [FRAME_MS] * (len(times) - 2) + [1500]
-    durations[-2] = max(20, round((limit - times[-2]) / (10000 * SPEED)) * 10)
+def render(aligned, name):
+    bg = background(aligned)
+    end_us = max(r.end - (r.first if aligned else 0) for r in REPLIES)
+    duration_ms = end_us / (100 if aligned else 1000)
+    # Snap to the first display frame after a delta. GIF delays use centiseconds.
+    step = 40 if aligned else 20
+    stop = int((duration_ms + step - 1) // step) * step
+    poster = frame(bg, aligned, stop)
+    palette = poster.quantize(colors=224)
+    frames, delays = [], []
+    # Start and end on the completed code so a still preview is also legible.
+    previous = None
+    for t, delay in [(stop, 200), *((t, step) for t in range(0, stop, step)), (stop, 1150)]:
+        img = poster if t == stop else frame(bg, aligned, t)
+        paletted = img.quantize(palette=palette, dither=Image.Dither.NONE)
+        current = paletted.tobytes()
+        if current == previous:
+            delays[-1] += delay
+            continue
+        previous = current
+        frames.append(paletted)
+        delays.append(delay)
     frames[0].save(
-        DIR / "speed.gif",
+        HERE / name,
         save_all=True,
         append_images=frames[1:],
-        duration=durations,
+        duration=delays,
         loop=0,
         disposal=1,
         optimize=True,
@@ -153,4 +177,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    render(True, "stream.gif")
+    render(False, "speed.gif")

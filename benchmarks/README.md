@@ -1,6 +1,6 @@
 # TITAN RTX measurements
 
-[Single-client token replay](demo/README.md) compares stock Glimmer with the full v0.5.0 port on three fixed-length requests, with DFlash2 on both sides and prompt reuse disabled.
+[Watch the two engines write Python](demo/README.md) from the same chat prompt. The page also reports a separate three-prompt fixed-length test. Both comparisons used one slot, DFlash2 and no prompt reuse.
 
 **v0.5.0** · [Shared prefix length, concurrent batch times and single-slot quality](prefix/README.md)
 
