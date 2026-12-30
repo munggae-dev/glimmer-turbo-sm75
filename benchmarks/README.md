@@ -1,6 +1,6 @@
 # TITAN RTX measurements
 
-[Watch the two engines write Python](demo/README.md) from the same chat prompt. The page also reports a separate three-prompt fixed-length test. Both comparisons used one slot, DFlash2 and no prompt reuse.
+[Watch long-form text arrive at 1×](demo/README.md) in [English](demo/story-en.gif) or [Korean](demo/story-ko.gif). The page also covers the earlier Python example and a three-prompt fixed-length test. All use one slot, DFlash2 and no prompt reuse.
 
 **v0.5.0** · [Shared prefix length, concurrent batch times and single-slot quality](prefix/README.md)
 

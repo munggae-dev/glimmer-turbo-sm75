@@ -2,9 +2,9 @@
 
 [한국어](README.ko.md) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md)
 
-[![Stock Glimmer and Turbo v0.5.0 streaming the same Python binary search function side by side.](benchmarks/demo/stream.gif)](benchmarks/demo/README.md)
+[![Stock Glimmer and Turbo v0.5.0 write a story about a lighthouse on the Moon in real time.](benchmarks/demo/story-en.gif)](benchmarks/demo/story-en.md)
 
-**Same prompt, identical code.** On one TITAN RTX, stock Glimmer finished in **2.38 s** and Turbo v0.5.0 in **1.10 s**. The GIF aligns the first visible text and plays the actual output at 0.1× so you can read it. Times include the wait for the first text. One request per engine, DFlash2 on, prompt reuse off. [Watch from submission at 1×](benchmarks/demo/speed.gif) · [Prompt and recorded replies](benchmarks/demo/README.md)
+**Same prompt, two original stories at 1× speed.** Stock Glimmer wrote 571 words in **26.31 s** and Turbo v0.5.0 wrote 750 words in **12.88 s**. Both clocks start at submission and include the wait for the first text. Each engine ran once on one TITAN RTX with DFlash2 and no prompt reuse. [Read both stories](benchmarks/demo/story-en.md) · [Timings and setup](benchmarks/demo/README.md)
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 

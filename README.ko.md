@@ -2,9 +2,9 @@
 
 [English](README.md) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md)
 
-[![기본 Glimmer와 Turbo v0.5.0이 같은 파이썬 이진 탐색 함수를 출력하는 장면.](benchmarks/demo/stream.gif)](benchmarks/demo/README.md)
+[![달의 등대지기를 소재로 기본 Glimmer와 Turbo v0.5.0이 단편소설을 쓰는 모습. 요청한 순간부터 실제 속도로 재생합니다.](benchmarks/demo/story-ko.gif)](benchmarks/demo/story-ko.md)
 
-**두 실행기가 같은 질문에 똑같은 코드를 생성했습니다.** TITAN RTX 한 장에서 요청부터 완료까지 기본 Glimmer는 **2.38초**, Turbo v0.5.0은 **1.10초** 걸렸습니다. 코드를 읽기 쉽도록 첫 글자가 나온 시점을 맞춰 실제 출력을 0.1배속으로 재생합니다. 양쪽 모두 DFlash2를 켜고 입력 재사용을 끈 상태에서 각각 한 번 측정했습니다. [요청 시점부터 원속도로 보기](benchmarks/demo/speed.gif) · [질문과 실제 응답 기록](benchmarks/demo/README.md)
+**같은 질문에 두 실행기가 쓴 단편소설을 원속도로 재생합니다.** 기본 Glimmer는 822자를 **23.92초**에, Turbo v0.5.0은 862자를 **11.80초**에 썼습니다. 두 시간 모두 첫 글자를 기다린 시간을 포함합니다. TITAN RTX 한 장에서 DFlash2를 켜고 입력 재사용을 끈 상태로 각각 한 번 측정했습니다. [두 소설 전문](benchmarks/demo/story-ko.md) · [측정 방법](benchmarks/demo/README.md)
 
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 

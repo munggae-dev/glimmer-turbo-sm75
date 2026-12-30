@@ -26,10 +26,10 @@ def check(path, inputs):
     return wall
 
 
-def check_chat():
+def check_chat(case):
     replies = []
     for engine in ("stock", "turbo"):
-        r = json.loads((HERE / f"{engine}-chat.json").read_text())
+        r = json.loads((HERE / f"{engine}-{case}.json").read_text())
         replies.append(r)
         times = [t for t, _ in r["chunks"]]
         text = "".join(s for _, s in r["chunks"])
@@ -38,20 +38,37 @@ def check_chat():
         assert r["request"]["stream"] and not r["request"]["cache_prompt"]
         assert r["generated_tokens"] < r["request"]["max_tokens"]
         assert hashlib.sha256(text.encode()).hexdigest() == r["answer_sha256"]
-        tree = ast.parse(text)
-        assert len(tree.body) == 1 and isinstance(tree.body[0], ast.FunctionDef)
-        assert tree.body[0].name == "search"
+        if case == "chat":
+            tree = ast.parse(text)
+            assert len(tree.body) == 1 and isinstance(tree.body[0], ast.FunctionDef)
+            assert tree.body[0].name == "search"
+        else:
+            transcript = (HERE / f"{case}.md").read_text()
+            assert r["request"]["messages"][0]["content"] in transcript
+            assert text.replace("*", r"\*") in transcript
+            assert 0 < r["visible_tokens"] <= r["generated_tokens"]
+            lang = case.split("-")[1]
+            units = f"{len(text)} characters" if lang == "ko" else f"{len(text.split())} words"
+            summary = (HERE / "README.md").read_text()
+            assert (
+                f"({engine}-{case}.json) | {units} | {times[0] / 1e6:.3f} s | "
+                f"{r['finish_us'] / 1e6:.3f} s | {r['visible_tokens']} |"
+            ) in summary
         print(
-            f"{engine}: {len(times)} chunks, first text {times[0] / 1e6:.3f} s, "
+            f"{case} {engine}: {len(times)} chunks, first text {times[0] / 1e6:.3f} s, "
             f"complete {r['finish_us'] / 1e6:.3f} s"
         )
-    for key in ("input_sha256", "answer_sha256", "request", "input_tokens", "generated_tokens"):
+    same = ["input_sha256", "request", "input_tokens"]
+    if case == "chat":
+        same.extend(["answer_sha256", "generated_tokens"])
+    for key in same:
         assert replies[0][key] == replies[1][key], key
 
 
 if __name__ == "__main__":
     if not sys.argv[1:]:
-        check_chat()
+        for case in ("story-ko", "story-en", "chat"):
+            check_chat(case)
     print("Separate 3-prompt fixed-length benchmark")
     with (HERE.parent / "prefix/requests.csv").open() as file:
         inputs = {

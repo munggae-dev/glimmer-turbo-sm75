@@ -1,10 +1,33 @@
-# Watch Glimmer write Python
+# Watch Glimmer write a story at 1×
 
-![Both engines streaming Python from the time the request was sent, at normal speed](speed.gif)
+[![Long-form chat output at its original speed, including time to first text](story-en.gif)](story-en.md)
 
-**Normal speed, starting at submission.** The two servers ran separately on one Linux TITAN RTX. The replay puts their request clocks side by side. Turbo finished before the first visible text from stock Glimmer. [Slow replay with first text aligned](stream.gif)
+[English text](story-en.md) · [한국어 원속도 GIF](story-ko.gif) · [한국어 소설 전문](story-ko.md)
 
-## One chat request per engine
+A lighthouse keeper on the Moon hears ocean waves on the radio. We asked both engines to write a story about the discovery. Each language has its own prompt. Within each pair, the requests and templated input token hashes match. The stories differ in length and content. The times below describe these particular replies.
+
+| Language | Engine and trace | Length | First visible text | Full request | Visible tokens¹ |
+|---|---|---:|---:|---:|---:|
+| English | [Stock Glimmer](stock-story-en.json) | 571 words | 0.809 s | 26.309 s | 738 |
+| English | [Turbo v0.5.0](turbo-story-en.json) | 750 words | 0.378 s | 12.879 s | 960 |
+| Korean | [Stock Glimmer](stock-story-ko.json) | 822 characters | 2.720 s | 23.916 s | 475 |
+| Korean | [Turbo v0.5.0](turbo-story-ko.json) | 862 characters | 2.368 s | 11.796 s | 503 |
+
+¹ We tokenized the visible replies after timing ended. English word counts use whitespace. Korean character counts include spaces and line breaks. The server's `generated_tokens` also includes reasoning. All replies stopped naturally before the 2,048-token cap.
+
+## Timing and display
+
+The two servers ran separately on one Linux TITAN RTX with identical Muse Glimmer 1.5 30B INT4 and DFlash2 weights, 8,192 tokens of context, one slot, temperature 0, seed 42, low reasoning effort and prompt reuse disabled. Stock uses the unmodified Ollama-bundled llama-server. Turbo uses the [v0.5.0 release](https://github.com/munggae-dev/glimmer-turbo-sm75/releases/tag/v0.5.0). The single-slot demo does not exercise multi-slot prefix copying.
+
+Each clip places the two request submissions at time zero after warm-up. The text comes directly from `delta.content` in the streamed responses. A chunk can contain part of a token or several tokens. The GIF uses a 20 ms display grid, combines events within each interval and skips duplicate frames while preserving elapsed time. It keeps at least four prior lines on screen when the viewport advances. The finished stories stay visible for 1.6 s before the loop repeats. No part of the request is accelerated or skipped.
+
+In a preliminary English prompt asking for about 400 words, the stock server took 23.06 s to start displaying text and 25.42 s to finish. We removed the word target for both engines so the English clip shows a longer stretch of writing. The recordings shown here are complete runs of the revised prompt. The separate fixed-length test below controls output length.
+
+## Earlier example · Python binary search
+
+[Original speed from submission](speed.gif) · [Slow playback from first text](stream.gif)
+
+The same short coding prompt produced identical replies on both engines.
 
 > Write iterative binary search in Python as search(a, x). Return the index or -1. Use short variable names and keep lines under 36 characters. Only the function, no comments or Markdown.
 
@@ -17,7 +40,7 @@ Both returned the same 12 lines of Python, byte for byte. The server reported 19
 
 Each JSON file records the request and the visible `delta.content` pieces from `/v1/chat/completions` as `[microseconds since submission, text]`. Only the visible answer is displayed. A streamed piece can contain part of a token or several tokens. The 83 nonempty pieces arrived in six bursts on each engine. The renderer appends those pieces in order, including whitespace and line breaks. It adds syntax colors, a cursor and line numbers. The code sometimes appears several words at once.
 
-The [README clip](stream.gif) starts each side at its own first visible text and slows both by 10×. The [real-time clip](speed.gif) also shows the wait before the first text. Frames sample the traces every 40 ms of playback for the slow clip and 20 ms for the real-time clip. Both pause on the completed answer across the loop boundary. The footer always shows measured request times.
+The [slow Python clip](stream.gif) starts each side at its own first visible text and slows both by 10×. The [real-time clip](speed.gif) also shows the wait before the first text. Frames sample the traces every 40 ms of playback for the slow clip and 20 ms for the real-time clip. Both pause on the completed answer across the loop boundary. The footer always shows measured request times.
 
 The model, template, GPU, 8K context, single slot, DFlash2 and sampling settings match the configurations described below. We used a warm server and disabled prompt reuse. The comparison includes the entire runtime. Cross-slot prefix copying is inactive with one slot.
 
@@ -52,8 +75,10 @@ BASELINE_BIN=/usr/local/lib/ollama/llama-server MODE=stock ./run.sh
 MODE=tree NODES=16 ./run.sh
 ```
 
-In another terminal run `python3 benchmarks/demo/record_stream.py > my-stock-chat.json` for stock and `python3 benchmarks/demo/record_stream.py > my-turbo-chat.json` for Turbo. The client uses `PORT` (default 18279) on loopback, warms up with a short question and records one chat completion. It keeps only visible text, arrival times and measurement metadata. Inspect new output before publishing it.
+In another terminal, capture a long answer with `python3 benchmarks/demo/record_stream.py --story en > my-stock-story-en.json`. Use `--story ko` for Korean. Repeat with Turbo in a separate run and save to another file. The recorder warms up before each question. It saves only visible text, timings and measurement metadata. Keep new results separate from the published files.
+
+For the Python example, run `python3 benchmarks/demo/record_stream.py > my-stock-chat.json` for stock and `python3 benchmarks/demo/record_stream.py > my-turbo-chat.json` for Turbo. The client uses `PORT` (default 18279) on loopback, warms up with a short question and records one chat completion. It keeps only visible text, arrival times and measurement metadata. Inspect new output before publishing it.
 
 For the separate fixed-length test, restart the corresponding server and run `python3 benchmarks/demo/record.py > my-stock.jsonl` or `python3 benchmarks/demo/record.py > my-turbo.jsonl`. This client warms up on input 999 with a 64-token output target, then records indices 0, 100 and 200 from [tests/parallel.py](../../tests/parallel.py).
 
-From the repository root, `python3 benchmarks/demo/check.py` verifies the two published chat replies and recomputes the fixed-length results without a GPU. To regenerate the two GIFs from the published chat traces, run `python3 benchmarks/demo/render.py` with Pillow, Lato and Ubuntu Mono installed.
+From the repository root, `python3 benchmarks/demo/check.py` checks all six chat traces and recomputes the fixed-length results without a GPU. To regenerate the story GIFs, run `python3 benchmarks/demo/render_story.py` with Pillow, Lato and Noto Sans CJK installed. Use `--lang en` or `--lang ko` to render a single language. The older Python GIFs use `python3 benchmarks/demo/render.py` with Pillow, Lato and Ubuntu Mono.

@@ -1,5 +1,6 @@
 """Capture only user-visible text and its client arrival times from one local chat."""
 
+import argparse
 import hashlib
 import json
 import sys
@@ -16,7 +17,23 @@ QUESTION = (
 )
 
 
-def record():
+STORIES = {
+    "en": (
+        "A lighthouse keeper on the Moon hears ocean waves on the radio. "
+        "Write a vivid science fiction story in English about the keeper's search for the source. "
+        "Take us through the investigation scene by scene with short paragraphs and a surprise ending. "
+        "Start directly with the story. No title or Markdown."
+    ),
+    "ko": (
+        "달의 등대지기가 무전기에서 파도 소리를 듣는다. 소리의 정체를 찾아가는 과정을 그린 "
+        "새로운 단편소설을 한국어로 1,000자 정도 써 줘. 짧은 문단과 생생한 묘사를 사용하고, "
+        "마지막은 뜻밖의 발견으로 끝내 줘. 제목이나 마크다운 없이 소설 본문만 출력해."
+    ),
+}
+
+
+def record(story=None):
+    question = STORIES[story] if story else QUESTION
     props = http("/props")
     if props["total_slots"] != 1 or props["default_generation_settings"]["n_ctx"] != 8192:
         raise RuntimeError("Use one slot with an 8192-token context")
@@ -41,13 +58,13 @@ def record():
     )
     if not warm["timings"].get("draft_n"):
         raise RuntimeError("DFlash2 warm-up failed")
-    ids = token_ids(QUESTION)
+    ids = token_ids(question)
     request = {
         **options,
-        "messages": [{"role": "user", "content": QUESTION}],
+        "messages": [{"role": "user", "content": question}],
         "stream": True,
         "stream_options": {"include_usage": True},
-        "max_tokens": 1024,
+        "max_tokens": 2048 if story else 1024,
     }
 
     def consume(response):
@@ -97,8 +114,17 @@ def record():
         }
 
     start = time.monotonic_ns()
-    return http(url, request, consume)
+    result = http(url, request, consume)
+    if story:
+        # Count the visible answer separately, outside the timed request.
+        answer = "".join(text for _, text in result["chunks"])
+        tokens = http("/tokenize", {"content": answer, "add_special": False, "parse_special": False})
+        result["visible_tokens"] = len(tokens["tokens"])
+    return result
 
 
 if __name__ == "__main__":
-    print(json.dumps(record(), ensure_ascii=False))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--story", choices=sorted(STORIES), help="Capture long prose instead of Python")
+    args = parser.parse_args()
+    print(json.dumps(record(args.story), ensure_ascii=False))
