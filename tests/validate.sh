@@ -6,6 +6,9 @@ models=${MODELS:-models}
 ulimit -c 0
 out=${1:-logs/checks}
 mkdir -p "$out"
+"${CXX:-g++-12}" -std=c++17 -Illama.cpp/tools/server tests/test-vision.cpp -o build/test-vision
+./build/test-vision
+python3 -B tests/check_profiles.py
 ./build/test-int4 > "$out/int4.log" 2>&1
 [[ $(grep -c '^prefill .*mismatches=0/' "$out/int4.log") == 6 ]] || {
     echo 'Missing tiled prefill checks. Rebuild the port and its tests.' >&2

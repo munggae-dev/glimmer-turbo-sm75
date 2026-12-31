@@ -40,7 +40,7 @@ Copying uses temporary host memory even when `CACHE_RAM=0`. The largest measured
 
 | Setting | Default | Effect |
 |---|---:|---|
-| `SLOTS` | 1 | One to four text slots. The launcher enables unified KV automatically above one. |
+| `SLOTS` | 1 | One to four text slots or up to two [vision slots](vision.md). The launcher enables unified KV automatically above one. |
 | `GLIMMER_PREFIX_COPY` | 1 for 2–4 optimized text slots | Reuse an identical leading sequence from an active request. Set to 0 to opt out. |
 | `GLIMMER_SWA_EARLY` | 0 | Extra reuse within a single slot. May change outputs. |
 | `SPEC_TREE_TOTAL` | 32 | Target number of nodes across the active draft trees. Multiples of eight from 8 through 64. The server reserves at least eight per generating slot when space allows. |
@@ -51,6 +51,6 @@ Copying uses temporary host memory even when `CACHE_RAM=0`. The largest measured
 
 A batch with two generating slots can verify up to 16 nodes each at the defaults. Three can verify up to ten each and four up to eight each. If there is insufficient KV space for the entire verification step the server can fall back to linear drafts. Verify real tree activity in the per-slot `glimmer_verify` logs. For a slower diagnostic run, set `LLAMA_TREE_CHECK=1` to check committed positions.
 
-The server uses the same Q8 KV format, target and DFlash2 draft GGUFs. The port keeps its own SM75 prefill kernels. On a mixed batch the input width can trigger 8-bit activations for rows from a generating request too. Concurrent requests can change generated text and tool calls. Slots share a server and provide no access control. Keep the listener on loopback and use trusted clients. For sensitive workloads leave `CACHE_RAM=0`. Vision and the stock baseline retain single-slot operation.
+The server uses the same Q8 KV format, target and DFlash2 draft GGUFs. The port keeps its own SM75 prefill kernels. On a mixed batch the input width can trigger 8-bit activations for rows from a generating request too. Concurrent requests can change generated text and tool calls. Slots share a server and provide no access control. Keep the listener on loopback and use trusted clients. For sensitive workloads leave `CACHE_RAM=0`. The stock baseline requires one slot. The vision profile supports up to two slots and requires `CACHE_RAM=0`.
 
 The implementation combines [KarmaKomodo's multi-slot trees](https://github.com/NevermindNilas/glimmer-turbo/pull/8) and [chat cache](https://github.com/NevermindNilas/glimmer-turbo/pull/5) with the [long-chat restore fix](https://github.com/NevermindNilas/glimmer-turbo/commit/61394a6f0b39f3323e7820e6b04cbd800b418193) reported by router0mail. See the [SM75 implementation notes](architecture.md) for the tiled attention eligibility check.

@@ -2,6 +2,8 @@
 
 [Watch long-form text arrive at 1×](demo/README.md) in [English](demo/story-en.gif) or [Korean](demo/story-ko.gif). The page also covers the earlier Python example and a three-prompt fixed-length test. All use one slot, DFlash2 and no prompt reuse.
 
+**v0.6.0** · [Two-slot vision, text timing and reproducibility](vision/README.md)
+
 **v0.5.0** · [Shared prefix length, concurrent batch times and single-slot quality](prefix/README.md)
 
 [Concurrent text serving on TITAN RTX](parallel/README.md) covers the v0.4.0 slot comparison, response latency and quality checks.

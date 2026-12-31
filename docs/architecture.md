@@ -22,7 +22,7 @@ In v0.1.0, wide operations restored Q4_K integers and scales in GPU scratch spac
 
 The launcher selects `GLIMMER_PREFILL_MODE=8` for text. `12` uses three planes throughout the tiled path. `mixed` uses two planes for the 6,656-to-19,968 FFN expansion matrices and three on other eligible matrices. These options change activation rounding and can affect answers. Ineligible wide matrices still use Q4_K reconstruction. Narrow operations and tree verification retain the original packed kernels with `BITS=12` by default.
 
-The default 1,536-row batch switches at 65 rows. Smaller supported batches default to 128. With `GLIMMER_PREFILL_MODE=legacy`, the wide path always reconstructs Q4_K. Setting `GLIMMER_PREFILL_MIN=0` turns off the wide path entirely. Vision uses the legacy policy.
+The default 1,536-row batch switches at 65 rows. Smaller supported batches default to 128. With `GLIMMER_PREFILL_MODE=legacy`, the wide path always reconstructs Q4_K. Setting `GLIMMER_PREFILL_MIN=0` turns off the wide path entirely. Single-slot vision uses the legacy policy. With [two vision slots](vision.md), the graph marks wide projections that consume embedded inputs for Q4_K reconstruction.
 
 For the new modes, the server skips context snapshots when a request disables prompt caching. For a cacheable prompt fitting one microbatch and the sliding window, it keeps the end checkpoint and omits the extra split at the user boundary. The server still checks user boundaries and prompt tails. The [paired benchmark](../benchmarks/prefill/README.md) measures both the kernel and the server changes.
 
@@ -42,7 +42,7 @@ The [parallel launcher](parallel.md) uses a unified KV pool. Each four-row group
 
 ## Prompt prefix reuse
 
-The launcher enables cross-slot copies on optimized multi-slot text runs. The patch checks for a matching Muse Glimmer and DFlash2 pair with sliding windows, a unified KV pool, and 2–4 slots. Each request must allow caching. A donor must have an exact common prefix long enough to save at least 256 tokens beyond what the receiver has. An already processed boundary cannot be rewound for another request.
+The launcher enables cross-slot copies on optimized multi-slot text runs. The patch checks for a matching Muse Glimmer and DFlash2 pair with sliding windows, a unified KV pool, and 2–4 slots. Each request must allow caching and both prompts must have zero media chunks, including their histories. A donor must have an exact common prefix long enough to save at least 256 tokens beyond what the receiver has. An already processed boundary cannot be rewound for another request.
 
 The server splits input processing at the agreed boundary, saves the target and draft sequence state in host memory and restores independent cells for each receiver. An identical prompt retains its last token for logits. The server rechecks the donor task ID and input position. If the donor is cancelled or the state is unusable, the receiver can evaluate its prompt independently. A successful copy is independent of later donor cancellation.
 

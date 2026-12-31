@@ -8,6 +8,8 @@
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 
+**v0.6.0 · Two concurrent vision slots on Turing.** Build with `VISION=1 ./install.sh`, then run `VISION=1 SLOTS=2 CTX=262144 ./run.sh`. Text-only requests can still share a prompt prefix while the image projector is loaded. [Setup](docs/vision.md) · [TITAN RTX results and limits](benchmarks/vision/README.md)
+
 **v0.5.0 · Reuse a shared prompt prefix across concurrent requests.** The largest measured reduction was **67.3% in time to finish four requests** (25.526 → 8.335 s versus v0.4.0). This was one run on a Linux TITAN RTX with four simultaneous requests, each sharing the first **7,675 of 8,192 input tokens**. Four different 4K documents took only 1.6% less time on average. A single request cannot use this feature.
 
 The default is still one slot. With 2–4 optimized text slots, `run.sh` enables prefix copying when prompts match from the start and the first request is still processing its input. Set `GLIMMER_PREFIX_COPY=0` to opt out. Single-slot early reuse is a separate experiment, off by default. [Measured cases and limitations](benchmarks/prefix/README.md) · [Configuration](docs/parallel.md)
@@ -59,7 +61,7 @@ Tested on Ubuntu 26.04, Ryzen 5 5600, 32 GB RAM, driver 580.196.07, CUDA Toolkit
 Review [Meta's model card, license and usage policy](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) before downloading. The installer fetches pinned source revisions, builds the server and tests, then downloads and verifies the 15.69 GB target and 1.88 GB draft model. Allow at least 22 GB of free storage. No root privileges or Ollama installation are required.
 
 ```bash
-git clone --branch v0.5.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --branch v0.6.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh
 ./run.sh
@@ -84,7 +86,7 @@ Requirements: Git Bash (or a Bash environment providing Git, curl and GNU coreut
 From Git Bash:
 
 ```bash
-git clone --config core.autocrlf=false --branch v0.5.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --config core.autocrlf=false --branch v0.6.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh --prepare-only
 # Download or verify the two pinned GGUF files in models/ if needed:
@@ -129,13 +131,13 @@ These commands are a smoke-test example, not a maintainer-verified reproduction.
 
 ### Upgrading and switching modes
 
-Build in a fresh directory. Reuse existing weights with `MODELS=/absolute/path/to/models OFFLINE=1 ./install.sh` and set the same `MODELS` when launching. Run `W8=0 ./run.sh` for the v0.2.0 text settings. The separate `GLIMMER_PREFILL_MODE=legacy` switch selects v0.1.0 prefill behavior. Vision, stock and legacy modes keep the new defaults off.
+Build in a fresh directory. Reuse existing weights with `MODELS=/absolute/path/to/models OFFLINE=1 ./install.sh` and set the same `MODELS` when launching. Run `W8=0 ./run.sh` for the v0.2.0 text settings. The separate `GLIMMER_PREFILL_MODE=legacy` switch selects v0.1.0 prefill behavior. Single-slot vision, stock and legacy modes keep the new defaults off.
 
 ### Concurrent requests
 
-Start with `SLOTS=3 CTX=262144 ./run.sh` and run `python3 tests/parallel.py --slots 3` in another terminal. All three histories, their replies and the verification batches share the 256K pool. Concurrency can change the output. Vision and the stock baseline use one slot.
+Start with `SLOTS=3 CTX=262144 ./run.sh` and run `python3 tests/parallel.py --slots 3` in another terminal. All three histories, their replies and the verification batches share the 256K pool. Concurrency can change the output. Vision supports one or two slots with `CACHE_RAM=0`. Stock requires one slot.
 
-For chat switching, add `CACHE_RAM=2048` to allow saved prompts in host memory. The default is zero. The same-slot edit checkpoints work independently. Slots share the server and provide no access control. Use trusted clients only.
+On a text-only server, add `CACHE_RAM=2048` to allow saved prompts in host memory. The default is zero. The same-slot edit checkpoints work independently. Slots share the server and provide no access control. Use trusted clients only.
 
 For requests that share a long document at the start, set `cache_prompt: true` on each request. Later matches after a different token do not count. For an independent comparison, restart with `SLOTS=4 GLIMMER_PREFIX_COPY=0 CTX=262144 ./run.sh`. The launcher defaults apply to `run.sh`. When launching the patched server directly, set `GLIMMER_PREFIX_COPY=1` explicitly with unified KV and 2–4 slots.
 
@@ -143,7 +145,8 @@ For requests that share a long document at the start, set `cache_prompt: true` o
 
 | Variable | Default | Purpose |
 |---|---|---|
-| SLOTS | 1 | One to four text slots. Multiple slots use unified KV |
+| SLOTS | 1 | One to four text slots or one to two vision slots. Multiple slots use unified KV |
+| GLIMMER_VISION_CACHE_MIB | 0 | Per-slot host memory limit for single-image encoder output, 0 to 256 MiB |
 | GLIMMER_PREFIX_COPY | 1 for 2–4 optimized text slots | Copy an exact prefix from a request still processing input. Set to 0 to disable |
 | GLIMMER_SWA_EARLY | 0 | Opt into extra reuse and an early sliding-window checkpoint with one slot. Output can change (211/226 vs 214/226 in the [local test](benchmarks/prefix/README.md)) |
 | SPEC_TREE_TOTAL | 32 | Target node budget across active trees. Reserve at least eight nodes per active tree |
@@ -151,11 +154,11 @@ For requests that share a long document at the start, set `cache_prompt: true` o
 | GLIMMER_CHAT_CACHE | 1 with RAM cache | Keep chats with a shared prompt. Set to 0 for the previous cache rules |
 | MODE | tree | Use chain for linear DFlash2 verification |
 | NODES | 16 | Maximum verification nodes including the root. Options are 8, 16, 24 and 32 |
-| BATCH | 1536 | Logical and physical batch. Use 512 to reduce scratch space. Vision defaults to 512 |
+| BATCH | 1536 | Logical and physical batch. Use 512 to reduce scratch space. Single-slot vision defaults to 512 |
 | W8 | 1 | Allow eight query rows per block on eligible text attention. Set to 0 to restore the v0.2.0 schedule and disable both options below unless explicitly overridden |
 | GLIMMER_KV_TILE | 1 | Share unpacked KV tiles on SM 7.5 GPUs with 68 or more SMs since v0.4.0, exactly 72 in v0.3.0. [Check which kernels ran](docs/architecture.md#checking-shared-kv-tiles) |
 | GLIMMER_SWA_PERIODIC | 1 | Add in-slot checkpoints for cacheable text prompts of at least 16,384 tokens |
-| GLIMMER_PREFILL_MODE | 8 | Text prefill activation bits. Choose `8`, `12`, `mixed` (8 for FFN up and gate, 12 elsewhere), or `legacy` (Q4_K reconstruction). Vision and stock use legacy settings |
+| GLIMMER_PREFILL_MODE | 8 | Text prefill activation bits. Choose `8`, `12`, `mixed` (8 for FFN up and gate, 12 elsewhere), or `legacy` (Q4_K reconstruction). Single-slot vision and stock use legacy settings |
 | GLIMMER_PREFILL_MIN | 65 | Switch to wide prefill at this many rows, minimum 65. Defaults to 128 for batch 512 or 1024. Zero disables the wide path |
 | BITS | 12 | Packed decode and narrow matmuls. Also accepts 16 |
 | CTX / PORT | 8192 / 18279 | Context size and loopback port |

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One slot by default. Multiple text slots share the same context pool.
+# One slot by default. All slots share the context pool.
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./versions.env
@@ -8,13 +8,16 @@ runner=build/bin/llama-server
 mode=${MODE:-tree}
 ctx=${CTX:-8192}
 port=${PORT:-18279}
-# Use the larger prefill batch for text. Reserve space for the vision encoder.
+slots=${SLOTS:-1}
+vision=${VISION:-0}
+case "$vision" in 0|1) ;; *) echo 'VISION must be 0 or 1' >&2; exit 2;; esac
+# Keep the original single-slot vision profile. Two slots use the text
+# schedule with conservative wide projections for embedded microbatches.
 batch=${BATCH:-1536}
-if [[ ${VISION:-0} == 1 && -z ${BATCH:-} ]]; then batch=512; fi
+if [[ $vision == 1 && $slots == 1 && -z ${BATCH:-} ]]; then batch=512; fi
 prefill=128
 if [[ $batch == 1536 ]]; then prefill=65; fi
 case "$batch" in 512|1024|1536) ;; *) echo "BATCH must be 512, 1024, or 1536" >&2; exit 2;; esac
-slots=${SLOTS:-1}
 ram=${CACHE_RAM:-0}
 export SPEC_TREE_TOTAL=${SPEC_TREE_TOTAL:-32}
 case "$slots" in 1|2|3|4) ;; *) echo 'SLOTS must be 1, 2, 3 or 4' >&2; exit 2;; esac
@@ -22,8 +25,18 @@ case "$SPEC_TREE_TOTAL" in 8|16|24|32|40|48|56|64) ;; *) echo 'SPEC_TREE_TOTAL m
 if [[ ! $ram =~ ^(0|[1-9][0-9]{0,3})$ ]] || (( ram > 8192 )); then
     echo 'CACHE_RAM must be 0..8192 MiB' >&2; exit 2
 fi
-if [[ ($slots != 1 || $ram != 0) && ($mode == stock || ${VISION:-0} == 1) ]]; then
-    echo 'Extra slots and prompt RAM cache require the patched text server' >&2; exit 2
+if [[ $mode == stock && ($slots != 1 || $ram != 0) ]]; then
+    echo 'Stock requires SLOTS=1 and CACHE_RAM=0' >&2; exit 2
+fi
+if [[ $vision == 1 && ($slots -gt 2 || $ram != 0) ]]; then
+    echo 'Vision requires SLOTS=1 or 2 and CACHE_RAM=0' >&2; exit 2
+fi
+export GLIMMER_VISION_CACHE_MIB=${GLIMMER_VISION_CACHE_MIB:-0}
+if [[ ! $GLIMMER_VISION_CACHE_MIB =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( GLIMMER_VISION_CACHE_MIB > 256 )); then
+    echo 'GLIMMER_VISION_CACHE_MIB must be 0..256 per slot' >&2; exit 2
+fi
+if [[ $GLIMMER_VISION_CACHE_MIB != 0 && ($vision != 1 || $mode == stock) ]]; then
+    echo 'The image cache requires VISION=1 on the patched server' >&2; exit 2
 fi
 parallel=(-np "$slots")
 if (( slots > 1 )); then parallel+=(-kvu); fi
@@ -45,9 +58,9 @@ export GGML_CUDA_U4_BITS=${BITS:-12}
 export LLAMA_Q4U=1
 case "$GGML_CUDA_U4_BITS" in 12|16) ;; *) echo "BITS must be 12 or 16" >&2; exit 2;; esac
 export GLIMMER_PREFILL_MIN=${GLIMMER_PREFILL_MIN:-$prefill}
-# Only opt the SM75 text engine into the tiled prompt path.
+# Select the tiled path for eligible text batches.
 prompt_mode=${GLIMMER_PREFILL_MODE:-8}
-if [[ $mode == stock || ${VISION:-0} == 1 || $GLIMMER_PREFILL_MIN == 0 ]]; then
+if [[ $mode == stock || ($vision == 1 && $slots == 1) || $GLIMMER_PREFILL_MIN == 0 ]]; then
     prompt_mode=legacy
 fi
 case "$prompt_mode" in
@@ -55,7 +68,7 @@ case "$prompt_mode" in
     *) echo "GLIMMER_PREFILL_MODE must be 8, 12, mixed or legacy" >&2; exit 2 ;;
 esac
 export GLIMMER_PREFILL_MODE="$prompt_mode"
-# Keep vision, stock and legacy defaults unchanged. W8=0 restores the previous
+# Keep single-slot vision and stock defaults unchanged. W8=0 restores the previous
 # text schedule. Optional controls allow individual A/B tests.
 text_opt=1
 if [[ $prompt_mode == legacy ]]; then text_opt=0; fi
@@ -92,7 +105,7 @@ if [[ $mode != stock && -f llama.cpp/.sm75-port ]]; then
     fi
 fi
 mm=(--no-mmproj)
-if [[ ${VISION:-0} == 1 ]]; then
+if [[ $vision == 1 ]]; then
     [[ -r "$models/$VISION_FILE" ]] || { echo 'Run VISION=1 ./models.sh first' >&2; exit 1; }
     mm=(--mmproj "$models/$VISION_FILE")
 fi

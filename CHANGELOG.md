@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.0 · 2027-01-01 · Experimental
+
+- Serve [two vision slots](docs/vision.md) in one Glimmer process with DFlash2. Keep single-slot vision and text-only launch defaults.
+- Keep tiled text prefill and text-only prefix copying available with the projector loaded. Use the Q4_K path for wide embedded projections.
+- Add an optional per-slot image embedding cache bounded in host memory. The default is off.
+- [TITAN RTX checks](benchmarks/vision/README.md) cover mixed requests, cancellation, slot reuse, accuracy and fixed-length text timing. Automatic slot assignment can change generated text.
+
 ## v0.5.0 · 2026-12-30 · Experimental
 
 - Reuse exact input prefixes between overlapping text requests. The Linux launcher enables this on 2–4 optimized text slots. Set `GLIMMER_PREFIX_COPY=0` to disable it. One slot, an 8,192-token context and zero host prompt cache remain the defaults.

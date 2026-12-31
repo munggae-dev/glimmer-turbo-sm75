@@ -94,7 +94,7 @@ def prompt(length, index, kind="code"):
     return ids[:length-128] + ids[-128:]
 
 
-def generate(ids, limit, cancel_after=None):
+def generate(ids, limit, cancel_after=None, slot=None):
     start = time.monotonic()
 
     def read(response):
@@ -124,8 +124,11 @@ def generate(ids, limit, cancel_after=None):
                             sha=hashlib.sha256(json.dumps(ids).encode()).hexdigest())
         raise RuntimeError("Missing final event")
 
-    return http("/completion", dict(prompt=ids, temperature=0, seed=42, stream=True,
-                                    n_predict=limit, ignore_eos=True, cache_prompt=False), read)
+    payload = dict(prompt=ids, temperature=0, seed=42, stream=True,
+                   n_predict=limit, ignore_eos=True, cache_prompt=False)
+    if slot is not None:
+        payload["id_slot"] = slot
+    return http("/completion", payload, read)
 
 
 def batch(inputs, serial=False):
