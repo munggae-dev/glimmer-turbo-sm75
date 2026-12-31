@@ -30,7 +30,7 @@ def main():
 
         def check(slots, vision, mode, copy="0", batch="1536", **options):
             proc = subprocess.run(
-                ["./run.sh"], cwd=root, text=True, capture_output=True, timeout=10,
+                ["./run.sh"], check=False, cwd=root, text=True, capture_output=True, timeout=10,
                 env=dict(PATH=os.environ["PATH"], BASELINE_BIN=str(stub), SLOTS=str(slots), VISION=str(vision), **options)
             )
             if mode == "reject":
@@ -75,7 +75,12 @@ def main():
         check(2, 1, "8", "1", GLIMMER_GRAPH_BUCKETS="1", GLIMMER_SPLIT_PREFILL="1")
         check(2, 0, "reject", GLIMMER_GRAPH_BUCKETS="true")
         check(2, 0, "reject", GLIMMER_SPLIT_PREFILL="2")
-        print("27 launcher profiles passed")
+        check(2, 1, "8", "1", GLIMMER_TREE_POLICY="adaptive")
+        check(2, 0, "reject", GLIMMER_TREE_POLICY="unknown")
+        check(2, 0, "reject", GLIMMER_TREE_POLICY="adaptive", GLIMMER_REPRO="1")
+        check(2, 0, "reject", GLIMMER_TREE_POLICY="adaptive", NODES="8")
+        check(2, 0, "reject", GLIMMER_TREE_POLICY="adaptive", MODE="chain")
+        print("32 launcher profiles passed")
 
 
 if __name__ == "__main__":

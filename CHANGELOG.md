@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.3 · Local development
+
+- Add an optional per-request [DFlash2 tree budget](docs/experiments.md) that compares 8- and 16-node verification costs for greedy text. Keep separate solo and shared estimates. The default is unchanged.
+
 ## v0.6.2 · Local development
 
 - Add [opt-in split prefill and CUDA graph buckets](docs/experiments.md) for SM75. Test packed projections at partial tile boundaries.

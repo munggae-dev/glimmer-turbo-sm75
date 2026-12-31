@@ -25,3 +25,23 @@ Repeat with both switches off for a control. For the replay check start with `SL
 - `GLIMMER_GRAPH_TRACE=1` logs direct execution, capture and replay for narrow packed graphs. Tracing affects timings. Turn it off for throughput comparisons. `GLIMMER_TRACE_PREFILL=1` logs the first split dispatch.
 
 Run `python3 tests/experiments.py tile` to exercise inputs on both sides of tile boundaries. Run `python3 tests/experiments.py graph` for alternating single and paired requests. Compare digests and elapsed times against a server with the switches off. Use `tests/validate.sh` for the integer reference tests.
+
+## 0.6.3 · Per-request verification budget
+
+`GLIMMER_TREE_POLICY=adaptive` chooses an 8- or 16-node cap on the existing DFlash2 verification tree. It leaves the draft model's 15-token proposal block intact. The sampler and acceptance rules are unchanged. A change in verification width can still change rounding and generated text. The default `static` keeps v0.6.0's configured ceiling, context-aware growth and shared tree budget.
+
+Use `MODE=tree NODES=16`, greedy text completions and a fixed seed. `GLIMMER_REPRO=1` excludes adaptation. During prefill, mixed workloads involving media or sampling, and steps with less room than a full draft, the normal ceiling applies. If the existing slot share or available KV space cannot support a 16-node tree, the controller never overrides those limits.
+
+The controller compares elapsed time per committed token from proposal preparation through tree acceptance. Shared steps include the peer's work. Each request keeps separate histories for solo and concurrent generation. It starts with 16 rounds at the 16-node cap. When this tree commits over four tokens per round on average, it stays on that cap for another 16 rounds. Otherwise the controller samples the other cap for four rounds and compares total elapsed time divided by total committed tokens. It requires over 8% lower cost to switch and then holds the chosen cap for 32 rounds before reassessing. Cancellation, completion or slot reuse resets the controller. Optional `GLIMMER_TREE_TRACE=1` prints timing, cap and actual node counts without prompt content. The summary line `glimmer_budget` counts measured rounds per cap.
+
+```bash
+SLOTS=2 CTX=262144 GLIMMER_TREE_POLICY=adaptive ./run.sh
+# In a second terminal
+python3 tests/experiments.py draft
+```
+
+Compare against a fresh default server and a separate `NODES=8` server. The script uses one or two requests, 512 and 4,096 input tokens and a fixed output of 384 tokens. Compare elapsed time and output hashes separately. For accuracy use the benchmark driver in addition to this timing check.
+
+## Scope
+
+All new scheduling and kernel controls are optional. For concurrent interactive use, try slot protection and yielding independently first. To investigate timing-sensitive differences, run the repeatability check separately. The repeatability profile halves the per-slot limit at two slots, so adjust any client's advertised per-request context accordingly. The server's host-side image cache and the shared chat cache are separate from the model's KV memory.

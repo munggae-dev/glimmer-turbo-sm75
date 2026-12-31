@@ -8,6 +8,8 @@
 
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 
+**v0.6.1~v0.6.3 개발판** · [새 옵션과 검증 방법](docs/experiments.ko.md)에서 대화 보호, 재현성 모드, 짧은 요청 우선 처리, 입력 타일 분할, CUDA 그래프 재사용, 동적 DFlash2 검증 방법을 확인하세요. 모두 선택 기능입니다. 아래 설치 예시는 v0.6.0 태그 기준이며 새 기능을 쓰려면 이 작업본을 새 디렉터리에서 빌드하세요.
+
 **v0.6.0 · 두 슬롯에서 이미지와 텍스트를 함께 처리합니다.** `VISION=1 ./install.sh`로 설치한 뒤 `VISION=1 SLOTS=2 CTX=262144 ./run.sh`로 시작하세요. 비전을 켜도 텍스트 요청끼리는 공통 입력을 재사용할 수 있습니다. [실행 방법](docs/vision.md) · [TITAN RTX 측정 결과와 한계](benchmarks/vision/README.md)
 
 **v0.5.0 · 동시 요청의 공통 입력 재사용**. Linux TITAN RTX 한 장에서 4슬롯으로 동시에 보낸 네 요청의 **전체 완료 시간이 최대 67.3% 단축**됐습니다. 입력 8,192토큰 중 앞 7,675토큰이 같은 조건을 한 번 측정한 결과로, v0.4.0의 25.526초에서 8.335초로 줄었습니다. 서로 다른 4K 문서 네 개에서는 평균 1.6% 단축됐습니다. 단일 요청에는 이 기능이 작동하지 않습니다.
