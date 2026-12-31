@@ -21,7 +21,7 @@ case "$batch" in 512|1024|1536) ;; *) echo "BATCH must be 512, 1024, or 1536" >&
 ram=${CACHE_RAM:-0}
 export SPEC_TREE_TOTAL=${SPEC_TREE_TOTAL:-32}
 case "$slots" in 1|2|3|4) ;; *) echo 'SLOTS must be 1, 2, 3 or 4' >&2; exit 2;; esac
-for key in GLIMMER_SLOT_PROTECT GLIMMER_REPRO GLIMMER_BYIELD; do
+for key in GLIMMER_SLOT_PROTECT GLIMMER_REPRO GLIMMER_BYIELD GLIMMER_SPLIT_PREFILL GLIMMER_GRAPH_BUCKETS GLIMMER_GRAPH_TRACE; do
     case "${!key:-0}" in 0|1) ;; *) echo "$key must be 0 or 1" >&2; exit 2;; esac
 done
 if [[ ${GLIMMER_REPRO:-0} == 1 ]]; then

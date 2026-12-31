@@ -72,7 +72,10 @@ def main():
         check(2, 0, "reject", GLIMMER_REPRO="1", CACHE_RAM="128")
         check(2, 0, "reject", GLIMMER_SLOT_PROTECT="-1")
         check(2, 0, "reject", GLIMMER_BYIELD="auto")
-        print("24 launcher profiles passed")
+        check(2, 1, "8", "1", GLIMMER_GRAPH_BUCKETS="1", GLIMMER_SPLIT_PREFILL="1")
+        check(2, 0, "reject", GLIMMER_GRAPH_BUCKETS="true")
+        check(2, 0, "reject", GLIMMER_SPLIT_PREFILL="2")
+        print("27 launcher profiles passed")
 
 
 if __name__ == "__main__":

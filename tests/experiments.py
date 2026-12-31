@@ -106,7 +106,35 @@ def repro():
             report(case="repro", size=size, swap=swap, delay=delay, rows=rows)
 
 
-CASES = {"protect": protect, "yield": yield_check, "repro": repro}
+def tile():
+    # Raw token arrays ensure the boundary is the actual input size.
+    lengths = (128, 129, 192, 193, 512, 513, 1025, 1408, 1409, 1472, 1473)
+    ids = token_ids("Continue this Python program.\n" + " pass\n" * 900)
+    require(len(ids) >= max(lengths), "short fixture")
+    for trial, sizes in enumerate((lengths, lengths[::-1])):
+        for n in sizes:
+            row = generate(ids[:n], 16, slot=0)
+            report(case="tile", size=n, trial=trial, prompt_ms=row["timing"]["prompt_ms"],
+                   sha=row["sha"], output_hash=hashlib.sha256(row["answer"].encode()).hexdigest())
+
+
+def graph():
+    # Alternate single- and two-request decoding with disjoint inputs.
+    for i, count in enumerate((1, 2, 1, 2)):
+        jobs = [prompt(512, 80+i*2+j) for j in range(count)]
+
+        def run(j):
+            if j:
+                time.sleep(0.05)
+            r = generate(jobs[j], 256, slot=j)
+            r["output_hash"] = hashlib.sha256(r.pop("answer").encode()).hexdigest()
+            return r
+
+        rows = together([lambda j=j: run(j) for j in range(count)])
+        report(case="graph", trial=i, rows=rows)
+
+
+CASES = {"protect": protect, "yield": yield_check, "repro": repro, "tile": tile, "graph": graph}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

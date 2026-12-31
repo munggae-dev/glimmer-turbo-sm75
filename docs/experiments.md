@@ -17,3 +17,11 @@ python3 tests/experiments.py yield
 ```
 
 Repeat with both switches off for a control. For the replay check start with `SLOTS=2 CTX=262144 GLIMMER_REPRO=1 ./run.sh` and run `python3 tests/experiments.py repro`. Compare output digests for the same input as slot IDs and arrival order vary. These fixed-length continuations are timing cases.
+
+## 0.6.2 · Split prefill and CUDA graph reuse
+
+- `GLIMMER_SPLIT_PREFILL=1` uses the 16-warp kernel on full 128-column groups and a compact eight-warp kernel on the remaining 1–64 columns. Both launches read one quantized buffer. The tail reads the original pitch with a shorter register lifetime and writes at the full columns' offset for each projection. This applies to eligible 8-bit text batches over 512 rows. Smaller batches, larger tails, 12-bit projections and image embeddings retain the previous route.
+- `GLIMMER_GRAPH_BUCKETS=1` keeps separate CUDA graph keys for 8, 16, 24 and 32 rows in the first packed projection found near the start of an SM75 graph. Only the common 16- and 32-row cases retain immediate capture. Other narrow projections must repeat before capture. The existing graph compatibility tests, scratch invalidation and eviction rules remain in effect. Retaining more graph instances can cost memory.
+- `GLIMMER_GRAPH_TRACE=1` logs direct execution, capture and replay for narrow packed graphs. Tracing affects timings. Turn it off for throughput comparisons. `GLIMMER_TRACE_PREFILL=1` logs the first split dispatch.
+
+Run `python3 tests/experiments.py tile` to exercise inputs on both sides of tile boundaries. Run `python3 tests/experiments.py graph` for alternating single and paired requests. Compare digests and elapsed times against a server with the switches off. Use `tests/validate.sh` for the integer reference tests.

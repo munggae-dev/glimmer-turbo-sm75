@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.2 · Local development
+
+- Add [opt-in split prefill and CUDA graph buckets](docs/experiments.md) for SM75. Test packed projections at partial tile boundaries.
+
 ## v0.6.1 · Local development
 
 - Add [opt-in scheduling controls](docs/experiments.md) for long-history protection, short prompt latency and repeatability.

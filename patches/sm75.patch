@@ -110,6 +110,72 @@
                  da_mma(O[i],     P[j], b);
                  da_mma(O[i + 1], P[j], b + 2);
              }
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -2552,7 +2552,30 @@
+     return use_cuda_graph;
+ }
+ 
++// Alternate verification widths otherwise replace the executable of the
++// preceding step. Keep a bounded set of keys under the same backend. The
++// existing property checks, scratch invalidation and expiry still apply.
++static int glimmer_graph_width(const ggml_cgraph * cgraph) {
++    for (int i = 0; i < cgraph->n_nodes && i < 96; ++i) {
++        const auto * node = cgraph->nodes[i];
++        if (ggml_cuda_u4_is_mm(node)) {
++            const int64_t width = ggml_nrows(node->src[1]);
++            return width >= 1 && width <= 64 ? (int) width : 0;
++        }
++    }
++    return 0;
++}
++
+ static const void * ggml_cuda_graph_get_key(ggml_cgraph * cgraph) {
++    static const bool buckets = ggml_cuda_env_flag("GLIMMER_GRAPH_BUCKETS");
++    if (buckets && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 750) {
++        const int width = glimmer_graph_width(cgraph);
++        if (width == 8 || width == 16 || width == 24 || width == 32) {
++            // Stable, distinct addresses within this tensor. Never write
++            // to the parameters or use their values as identifiers.
++            return &cgraph->nodes[0]->op_params[width / 8 - 1];
++        }
++    }
+     return cgraph->nodes[0];
+ }
+ 
+@@ -2993,8 +3016,13 @@
+         if (graph_compatible) {
+             const bool properties_changed = ggml_cuda_graph_update_required(cuda_ctx, cgraph);
+ 
+-            // the small batches of a generation loop come back, so they are captured at once
+-            if ((ggml_loopopt() & 32) && ggml_nrows(cgraph->nodes[0]) <= 64) {
++            // Keep immediate capture for common verification widths. Unusual
++            // tails must repeat before paying to capture a one-off graph.
++            static const bool buckets = ggml_cuda_env_flag("GLIMMER_GRAPH_BUCKETS");
++            const int width = buckets && ggml_cuda_info().devices[cuda_ctx->device].cc == 750
++                ? glimmer_graph_width(cgraph) : 0;
++            if ((ggml_loopopt() & 32) && ggml_nrows(cgraph->nodes[0]) <= 64 &&
++                    (!width || width == 16 || width == 32)) {
+                 graph->warmup_complete     = true;
+                 use_cuda_graph             = true;
+                 cuda_graph_update_required = properties_changed || graph->instances.empty();
+@@ -3027,6 +3055,16 @@
+ #endif // USE_CUDA_GRAPH
+ 
+     if (ggml_lprof_mode() == 3) { use_cuda_graph = false; cuda_graph_update_required = false; }
++#ifdef USE_CUDA_GRAPH
++    static const bool trace_glimmer = ggml_cuda_env_flag("GLIMMER_GRAPH_TRACE");
++    if (trace_glimmer) {
++        const int width = glimmer_graph_width(cgraph);
++        if (width) {
++            GGML_LOG_INFO("glimmer_graph rows=%d action=%s\n", width,
++                    !use_cuda_graph ? "direct" : cuda_graph_update_required ? "capture" : "replay");
++        }
++    }
++#endif
+     ggml_lprof_scope lp_cg(ggml_lprof_get_phase(), !use_cuda_graph ? "5c_cuda_direct" : cuda_graph_update_required ? "5b_cuda_capture" : "5a_cuda_launch");
+     if (use_cuda_graph && cuda_graph_update_required) {
+         // Start CUDA graph capture
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/glimmer-copy.cuh
 @@ -0,0 +1,22 @@
@@ -165,7 +231,7 @@
 +}
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/glimmer-tiled.cuh
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,201 @@
 +#pragma once
 +
 +#include "u4-kernels.cuh"
@@ -181,10 +247,11 @@
 +// P nibble planes per activation. G groups of eight tokens per block.
 +// Four warps along the output rows, each computing a 32 x 32 tile.
 +// Maximum shared memory is 48 KiB for P=2, G=16.
-+template<int P, int G>
++template<int P, int G, int Pitch = G>
 +static __global__ void __launch_bounds__(32*G, 1) glimmer_prefill_mm(
 +        glimmer_projections mats, const u4_act<P> * __restrict__ act, int nu, int n) {
 +    static_assert((P == 2 && (G == 8 || G == 16)) || (P == 3 && G == 8));
++    static_assert(Pitch == G || (Pitch == 16 && P == 2 && G == 8));
 +    __shared__ int4 sa[8][4][32];
 +    __shared__ int4 sb[G][P][2][32];
 +
@@ -216,7 +283,7 @@
 +    const int4  * qa = reinterpret_cast<const int4 *>(w);
 +    const half2 * dm = reinterpret_cast<const half2 *>(w + blocks*128);
 +    const uint8_t * mm = reinterpret_cast<const uint8_t *>(w + blocks*132);
-+    act += by*G*nu;
++    act += by*Pitch*nu;
 +
 +    // The 16-warp version splits each weight fragment between two warps.
 +    constexpr int loads = 32/G;
@@ -231,15 +298,22 @@
 +        for (int p = 0; p < P; ++p) {
 +#pragma unroll
 +            for (int i = 0; i < 2; ++i) {
-+                b[p][i] = act[u*G + wid].q[p][i][lane];
++                b[p][i] = act[u*Pitch + wid].q[p][i][lane];
 +            }
 +        }
 +    };
 +
 +    float accum[2][4][4] = {};
-+    load(0);
++    if constexpr (Pitch == G) {
++        load(0);
++    }
 +#pragma unroll 1
 +    for (int u = 0; u < nu; ++u) {
++        // The narrow tail reads the first half of the last wide activation
++        // tile. Shorten the live range of its 32 input registers.
++        if constexpr (Pitch != G) {
++            load(u);
++        }
 +        half2 d[4];
 +        unsigned int off[4];
 +        float4 scale[4];
@@ -251,7 +325,7 @@
 +        }
 +#pragma unroll
 +        for (int c = 0; c < 4; ++c) {
-+            scale[c] = act[u*G + x*4 + c].s[lane%4];
++            scale[c] = act[u*Pitch + x*4 + c].s[lane%4];
 +        }
 +
 +        __syncthreads();
@@ -269,7 +343,9 @@
 +        __syncthreads();
 +
 +        // Bring in the next 256-element group while consuming this one.
-+        load(min(u + 1, nu - 1));
++        if constexpr (Pitch == G) {
++            load(min(u + 1, nu - 1));
++        }
 +        int dot[2][4][4] = {};
 +#pragma unroll
 +        for (int p = P - 1; p >= 0; --p) {
@@ -340,6 +416,22 @@
 +            }
 +        }
 +    }
++}
++
++// The full input was quantized once with 16 groups per unit. Keep every
++// projection's original row stride when placing the last 1..64 columns.
++static inline void glimmer_split_mm(cudaStream_t stream, glimmer_projections mats,
++        const u4_act<2> * act, int nu, int n, int rows) {
++    const int full = n / 128;
++    const int head = full * 128;
++    glimmer_prefill_mm<2, 16><<<dim3(rows/128, full), dim3(32, 16), 0, stream>>>(mats, act, nu, head);
++    for (int j = 0; j < 4; ++j) {
++        if (mats.output[j]) {
++            mats.output[j] += (size_t) head*mats.rows[j];
++        }
++    }
++    glimmer_prefill_mm<2, 8, 16><<<dim3(rows/128, 1), dim3(32, 8), 0, stream>>>(
++        mats, act + (size_t) full*16*nu, nu, n-head);
 +}
 --- a/ggml/src/ggml-cuda/internal-ops.cu
 +++ b/ggml/src/ggml-cuda/internal-ops.cu
@@ -731,7 +823,7 @@
      if (swiglu) {
          switch (u4_ncg(ncol, swiglu)) {
              case 1:  return u4_get_kernel<P, 1, 2, p3 ? 2 : 4, 1, false, true, false>();
-@@ -188,9 +204,135 @@
+@@ -188,9 +204,150 @@
      mats.n++;
  }
  
@@ -787,6 +879,13 @@
 +    u4_quantize<P><<<dim3(nu, groups*G), dim3(32, 8), 0, ctx.stream()>>>(
 +        static_cast<const float *>(x->data), x->nb[1]/sizeof(float), nullptr, act.get(), nu, G, n);
 +    CUDA_CHECK(cudaGetLastError());
++    if constexpr (P == 2 && G == 16) {
++        if (n > 128 && n%128 > 0 && n%128 <= 64) {
++            glimmer_split_mm(ctx.stream(), mats, act.get(), nu, n, rows);
++            CUDA_CHECK(cudaGetLastError());
++            return;
++        }
++    }
 +    glimmer_prefill_mm<P, G><<<dim3(rows/128, groups), dim3(32, G), 0, ctx.stream()>>>(
 +        mats, act.get(), nu, n);
 +    CUDA_CHECK(cudaGetLastError());
@@ -798,7 +897,7 @@
 +    static const bool reported = [] {
 +        const char * trace = getenv("GLIMMER_TRACE_PREFILL");
 +        if (trace && !strcmp(trace, "1")) {
-+            GGML_LOG_INFO("glimmer_sm75 %s\n", P == 0 ? "embedded_prefill=q4_k" :
++            GGML_LOG_INFO("glimmer_sm75 %s\n", P == 16 ? "split_prefill=128+64" : P == 0 ? "embedded_prefill=q4_k" :
 +                    P == 2 ? "tiled_prefill=8" : "tiled_prefill=12");
 +        }
 +        return true;
@@ -821,12 +920,20 @@
 +        rows += mats.rows[j];
 +    }
 +    const ggml_tensor * x = ops[0]->src[1];
-+    const int tail = ggml_nrows(x)%128;
++    const int n = ggml_nrows(x);
++    const int tail = n%128;
++    static const bool split = [] {
++        const char * v = getenv("GLIMMER_SPLIT_PREFILL");
++        return v && !strcmp(v, "1");
++    }();
 +    if (planes == 3) {
 +        glimmer_prompt_batch<3, 8>(ctx, x, mats, rows);
-+    } else if (tail > 0 && tail <= 64) {
++    } else if (tail > 0 && tail <= 64 && (!split || n <= 512)) {
 +        glimmer_prompt_batch<2, 8>(ctx, x, mats, rows);
 +    } else {
++        if (tail > 0 && tail <= 64) {
++            glimmer_trace_prefill<16>();
++        }
 +        glimmer_prompt_batch<2, 16>(ctx, x, mats, rows);
 +    }
 +}
@@ -867,7 +974,7 @@
      }
      static const bool ref = getenv("GGML_CUDA_U4_REF") != nullptr; // accuracy checks, set GGML_CUDA_U4_FUSION=0 with it
      if (ref && !source) {
-@@ -261,7 +403,7 @@
+@@ -261,7 +418,7 @@
  
  bool ggml_cuda_u4_make_plan(const ggml_cgraph * cgraph, const int i, ggml_cuda_u4_plan & plan) {
      const ggml_tensor * mm = cgraph->nodes[i];
@@ -876,7 +983,7 @@
          return false;
      }
      u4_mats & mats = plan.mats;
-@@ -330,6 +472,30 @@
+@@ -330,6 +487,30 @@
  }
  
  int ggml_cuda_u4_try_fuse(ggml_backend_cuda_context & ctx, const ggml_cgraph * cgraph, const int i, const ggml_cuda_u4_source * source) {

@@ -103,7 +103,7 @@ static void check_layout(int nu) {
 // Check actual packed Q4_U data against integer reference products.
 // Quantization is exact here: every nonzero unit has max = qmax.
 // Exercise 1 to 4 differently sized projections and a partial last tile.
-template<int P, int G>
+template<int P, int G, bool split = false>
 static int check_prefill(int cols, int count) {
     constexpr int U=3, K=256*U, maxval=(1<<(4*P-1))-1;
     const int groups=(cols+8*G-1)/(8*G);
@@ -152,7 +152,13 @@ static int check_prefill(int cols, int count) {
     CHECK(cudaMemcpy(in,x.data(),x.size()*sizeof(float),cudaMemcpyHostToDevice));
     u4_quantize<P><<<dim3(U,groups*G),dim3(32,8)>>>(in,stride,nullptr,act,U,G,cols);
     CHECK(cudaGetLastError());
-    glimmer_prefill_mm<P,G><<<dim3(rows/128,groups),dim3(32,G)>>>(mats,act,U,cols);
+    if constexpr (split) {
+        static_assert(P == 2 && G == 16);
+        if (cols < 129 || cols%128 < 1 || cols%128 > 64) exit(7);
+        glimmer_split_mm(nullptr, mats, act, U, cols, rows);
+    } else {
+        glimmer_prefill_mm<P,G><<<dim3(rows/128,groups),dim3(32,G)>>>(mats,act,U,cols);
+    }
     CHECK(cudaGetLastError());
     int bad=0;
     for (int a=0; a<count; ++a) {
@@ -171,7 +177,8 @@ static int check_prefill(int cols, int count) {
     }
     CHECK(cudaFree(in));
     CHECK(cudaFree(act));
-    printf("prefill bits=%d width=%d matrices=%d n=%d mismatches=%d/%d\n",4*P,G*8,count,cols,bad,rows*cols);
+    printf("%s bits=%d width=%d matrices=%d n=%d mismatches=%d/%d\n",
+           split ? "split" : "prefill",4*P,G*8,count,cols,bad,rows*cols);
     return bad;
 }
 
@@ -237,6 +244,8 @@ int main() {
     errors+=check_prefill<2,8>(157,1)+check_prefill<2,8>(311,3)
            +check_prefill<2,16>(127,2)+check_prefill<2,16>(738,4)
            +check_prefill<3,8>(65,1)+check_prefill<3,8>(385,4);
+    errors+=check_prefill<2,16,true>(129,4)+check_prefill<2,16,true>(192,3)
+           +check_prefill<2,16,true>(287,2)+check_prefill<2,16,true>(1409,1);
     for (int cols : {17, 23, 24}) errors += check_swiglu<3,2,1>(cols);
     for (int cols : {25, 30, 32}) errors += check_swiglu<4,2,1>(cols);
     for (int cols : {33, 48, 63, 64}) errors += check_swiglu<4,1,8>(cols);
