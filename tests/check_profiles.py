@@ -43,7 +43,9 @@ def main():
             assert env["GLIMMER_VISION_CACHE_MIB"] == options.get("GLIMMER_VISION_CACHE_MIB", "0")
             assert ("--mmproj" in args) == bool(vision)
             assert ("--no-mmproj" in args) != bool(vision)
-            assert ("-kvu" in args) == (slots > 1)
+            split = options.get("GLIMMER_REPRO") == "1" and slots > 1
+            assert ("--no-kv-unified" in args) == split
+            assert ("-kvu" in args) == (slots > 1 and not split)
             assert args[args.index("-np")+1] == str(slots)
             assert args[args.index("-b")+1] == args[args.index("-ub")+1] == batch
 
@@ -65,7 +67,12 @@ def main():
         check(2, 2, "reject")
         check(3, 1, "reject")
         check(4, 1, "reject")
-        print("19 launcher profiles passed")
+        check(2, 0, "8", GLIMMER_REPRO="1")
+        check(2, 1, "8", GLIMMER_REPRO="1")
+        check(2, 0, "reject", GLIMMER_REPRO="1", CACHE_RAM="128")
+        check(2, 0, "reject", GLIMMER_SLOT_PROTECT="-1")
+        check(2, 0, "reject", GLIMMER_BYIELD="auto")
+        print("24 launcher profiles passed")
 
 
 if __name__ == "__main__":

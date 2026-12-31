@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.1 · Local development
+
+- Add [opt-in scheduling controls](docs/experiments.md) for long-history protection, short prompt latency and repeatability.
+
 ## v0.6.0 · 2027-01-01 · Experimental
 
 - Serve [two vision slots](docs/vision.md) in one Glimmer process with DFlash2. Keep single-slot vision and text-only launch defaults.

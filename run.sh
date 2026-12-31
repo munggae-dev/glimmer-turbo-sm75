@@ -21,6 +21,15 @@ case "$batch" in 512|1024|1536) ;; *) echo "BATCH must be 512, 1024, or 1536" >&
 ram=${CACHE_RAM:-0}
 export SPEC_TREE_TOTAL=${SPEC_TREE_TOTAL:-32}
 case "$slots" in 1|2|3|4) ;; *) echo 'SLOTS must be 1, 2, 3 or 4' >&2; exit 2;; esac
+for key in GLIMMER_SLOT_PROTECT GLIMMER_REPRO GLIMMER_BYIELD; do
+    case "${!key:-0}" in 0|1) ;; *) echo "$key must be 0 or 1" >&2; exit 2;; esac
+done
+if [[ ${GLIMMER_REPRO:-0} == 1 ]]; then
+    if [[ $ram != 0 || ${GLIMMER_VISION_CACHE_MIB:-0} != 0 ]]; then
+        echo 'GLIMMER_REPRO requires both host caches off' >&2; exit 2
+    fi
+    export GLIMMER_PREFIX_COPY=0 GLIMMER_SWA_EARLY=0 GLIMMER_BYIELD=0 GLIMMER_SLOT_PROTECT=0
+fi
 case "$SPEC_TREE_TOTAL" in 8|16|24|32|40|48|56|64) ;; *) echo 'SPEC_TREE_TOTAL must be a multiple of 8 from 8 to 64' >&2; exit 2;; esac
 if [[ ! $ram =~ ^(0|[1-9][0-9]{0,3})$ ]] || (( ram > 8192 )); then
     echo 'CACHE_RAM must be 0..8192 MiB' >&2; exit 2
@@ -39,7 +48,12 @@ if [[ $GLIMMER_VISION_CACHE_MIB != 0 && ($vision != 1 || $mode == stock) ]]; the
     echo 'The image cache requires VISION=1 on the patched server' >&2; exit 2
 fi
 parallel=(-np "$slots")
-if (( slots > 1 )); then parallel+=(-kvu); fi
+if [[ ${GLIMMER_REPRO:-0} == 1 && $slots != 1 ]]; then
+    # Shared KV positions varied with submission order, even without co-batching.
+    parallel+=(--no-kv-unified)
+elif (( slots > 1 )); then
+    parallel+=(-kvu)
+fi
 if (( ram > 0 )); then
     parallel+=(--cache-ram "$ram" --cache-idle-slots)
     export GLIMMER_CHAT_CACHE=${GLIMMER_CHAT_CACHE:-1}

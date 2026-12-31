@@ -978,6 +978,50 @@
 +
 +} // namespace glimmer_prefix
 --- /dev/null
++++ b/tools/server/glimmer-schedule.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++
++namespace glimmer_schedule {
++
++inline bool enabled(const char * name) {
++    const char * value = std::getenv(name);
++    return value && std::strcmp(value, "1") == 0;
++}
++
++// Protect a long history only against a small, unrelated request. A real
++// continuation and an explicit slot id always win over the eviction policy.
++constexpr bool protect(int held, int incoming, int shared, bool continuation) {
++    return held >= 2048 && incoming > 0 && incoming <= 2048 &&
++           incoming <= held/2 && shared <= held/4 && !continuation;
++}
++
++constexpr bool may_yield(int remaining, int incoming, int batch, bool yielded) {
++    return !yielded && remaining >= batch && incoming > 0 && incoming <= batch/2;
++}
++
++// A single bounded turn at a prefill boundary. A cancelled or reassigned
++// request must never inherit another request's priority.
++struct turn {
++    int reader = -1;
++    int writer = -1;
++    int steps = 0;
++
++    bool take(int long_id, int short_id) {
++        if (reader != long_id || writer != short_id || steps == 0) {
++            return false;
++        }
++        --steps;
++        return true;
++    }
++};
++
++} // namespace glimmer_schedule
+--- /dev/null
 +++ b/tools/server/glimmer-swa.h
 @@ -0,0 +1,32 @@
 +#pragma once
@@ -1108,15 +1152,16 @@
      // note: must be signed - they are subtracted before the later ones are set
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -1,4 +1,7 @@
+@@ -1,4 +1,8 @@
  #include "ggml-lprof.h"
 +#include "glimmer-prefix.h"
 +#include "glimmer-swa.h"
 +#include "glimmer-vision.h"
++#include "glimmer-schedule.h"
  #include "server-context.h"
  #include <atomic>
  #include <thread>
-@@ -28,6 +31,8 @@
+@@ -28,6 +32,8 @@
  
  #include <algorithm>
  #include <cstddef>
@@ -1125,7 +1170,7 @@
  #include <cinttypes>
  #include <deque>
  #include <exception>
-@@ -300,6 +305,7 @@
+@@ -300,6 +306,7 @@
      // multimodal
      mtmd_context * mctx = nullptr;
      mtmd::batch_ptr mbatch = nullptr;
@@ -1133,17 +1178,18 @@
  
      struct tts_ctx {
          mtmd_helper::gen_audio ctx;
-@@ -385,6 +391,9 @@
+@@ -384,6 +391,10 @@
+ 
      // the batch of the prompt ends at this point: a waiting slot copies the state from here, -1 if none
      int32_t n_tokens_split = -1;
- 
++    bool glimmer_yielded = false;
++
 +    // A private KV import, rechecked on the first batch of this request.
 +    int32_t glimmer_import = 0;
-+
+ 
      // some cells of the sequence may belong to another slot too, they must not be shifted
      // set on both slots by copy_prefix_to(), stays until the sequence is removed
-     bool shares_cells = false;
-@@ -444,7 +453,9 @@
+@@ -444,7 +455,9 @@
  
          prompt.clear();
  
@@ -1153,15 +1199,16 @@
      }
  
      std::vector<common_adapter_lora_info> lora;
-@@ -500,6 +511,7 @@
+@@ -500,6 +513,8 @@
          id_task_donor  = -1;
          n_tokens_donor = 0;
          n_tokens_split = -1;
++        glimmer_yielded = false;
 +        glimmer_import = 0;
  
          if (can_speculate()) {
              spec_draft.clear();
-@@ -901,6 +913,10 @@
+@@ -901,6 +916,10 @@
              SLT_INF(*this,
                      "draft acceptance = %0.5f (%5d accepted / %5d generated), mean len = %5.2f\n",
                      draft_ratio, n_draft_accepted, n_draft_total, mean_acc_len);
@@ -1172,7 +1219,7 @@
              SLT_TRC(*this,
                      "     acc per pos = (%s)\n", acceptance_rates_per_pos.c_str());
          }
-@@ -1030,16 +1046,22 @@
+@@ -1030,16 +1049,22 @@
  // note: this is not a member of server_slot because we want to run it inside yield_to_queue
  //       slot is passed as const to avoid accidental modification of the slot state
  //       some pointers are allowed to be used, they are not used by to_json()
@@ -1198,7 +1245,7 @@
              if (embd) {
                  struct cb_data_t {
                      common_speculative * spec;
-@@ -1079,6 +1101,10 @@
+@@ -1079,6 +1104,10 @@
                      return -1;
                  }
                  n_tokens_out = mtmd_input_chunk_get_n_tokens(chunk.get());
@@ -1209,17 +1256,21 @@
                  return 0; // success
              }
          }
-@@ -1235,6 +1261,9 @@
+@@ -1235,6 +1264,13 @@
  
      // n_swa for server_prompt::get_reuse(): 0 with a recurrent state, which holds one position only
      int32_t n_swa_reuse;
 +
 +    bool glimmer_swa_early = false;
 +    bool glimmer_prefix_copy = false;
++    bool glimmer_repro = false;
++    bool glimmer_byield = false;
++    int glimmer_next = 0;
++    glimmer_schedule::turn glimmer_turn;
  
      // slots / clients
      std::vector<server_slot> slots;
-@@ -1680,6 +1709,41 @@
+@@ -1680,6 +1716,49 @@
          if (!spec && params_base.speculative.has_synth()) {
              SRV_ERR("%s", "synthetic acceptance requires an initialized speculative decoding context\n");
              return false;
@@ -1237,6 +1288,14 @@
 +        glimmer_swa_early = glimmer_pair && !mctx && early && !std::strcmp(early, "1") && params_base.n_parallel == 1;
 +        const bool glimmer_vision = glimmer_pair && mctx && mtmd_cap.vision &&
 +            params_base.n_parallel <= 2 && params_base.cache_ram_mib == 0;
++        glimmer_repro = glimmer_pair && glimmer_schedule::enabled("GLIMMER_REPRO");
++        glimmer_byield = glimmer_pair && !glimmer_repro && params_base.cont_batching &&
++            glimmer_schedule::enabled("GLIMMER_BYIELD");
++        glimmer_next = 0;
++        glimmer_turn = {};
++        if (glimmer_repro || glimmer_byield) {
++            SRV_INF("glimmer_schedule repro=%d byield=%d\n", (int) glimmer_repro, (int) glimmer_byield);
++        }
 +        int image_cache_mib = 0;
 +        if (glimmer_vision) {
 +            const char * value = std::getenv("GLIMMER_VISION_CACHE_MIB");
@@ -1249,7 +1308,7 @@
 +        }
 +        // --spec-type appends to the default NONE entry. Exclude mixed drafters.
 +        const auto & types = params_base.speculative.types;
-+        glimmer_prefix_copy = glimmer_pair && (!mctx || glimmer_vision) && copy && !std::strcmp(copy, "1") &&
++        glimmer_prefix_copy = glimmer_pair && !glimmer_repro && (!mctx || glimmer_vision) && copy && !std::strcmp(copy, "1") &&
 +            params_base.n_parallel >= 2 && params_base.n_parallel <= 4 && params_base.kv_unified &&
 +            !params_base.speculative.has_synth() && params_base.n_cache_reuse == 0 && llama_get_causal_attn(ctx_tgt) &&
 +            std::find(types.begin(), types.end(), COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2) != types.end() &&
@@ -1261,7 +1320,7 @@
          }
  
          // the copy shares the KV cells between 2 slots, and shifting a shared cell would move it for both
-@@ -1720,7 +1784,10 @@
+@@ -1720,7 +1799,10 @@
              can_share_prompt = reason == nullptr;
              slot_sched.donor_exact = share_prompt_exact;
  
@@ -1273,7 +1332,7 @@
                  SRV_INF("prompt sharing between slots is enabled%s\n", share_prompt_exact ? " (copy at the end of the shared tokens only)" : "");
              } else {
                  SRV_INF("prompt sharing between slots is disabled: %s\n", reason);
-@@ -1738,6 +1805,7 @@
+@@ -1738,6 +1820,7 @@
              slot.n_ctx   = n_ctx_slot();
  
              slot.mctx                   = mctx;
@@ -1281,7 +1340,7 @@
              slot.prompt.tokens.has_mtmd = mctx != nullptr;
  
              if (has_cap_tts()) {
-@@ -2061,9 +2129,20 @@
+@@ -2061,9 +2144,20 @@
              && task.n_tokens_shared == 0;
      }
  
@@ -1303,7 +1362,7 @@
              return {};
          }
  
-@@ -2081,6 +2160,12 @@
+@@ -2081,6 +2175,12 @@
                  && can_share_task(*other.task)
                  && are_lora_equal(other.lora, task_loras);
  
@@ -1316,7 +1375,7 @@
              const bool is_started = other.state != SLOT_STATE_IDLE && other.state != SLOT_STATE_WAIT_OTHER && other.state != SLOT_STATE_STARTED;
              infos[i].n_task_done = is_started ? other.prompt.n_tokens() : -1;
          }
-@@ -2088,12 +2173,95 @@
+@@ -2088,12 +2188,95 @@
          // the cached tokens are kept only if the adapters do not change
          const int32_t n_have = are_lora_equal(slot.lora, task_loras) ? slot.prompt.get_shareable_prefix(task.tokens, share_prompt_exact) : 0;
  
@@ -1413,7 +1472,7 @@
          for (auto & slot : slots) {
              slot.n_tokens_split = -1;
          }
-@@ -2106,6 +2274,37 @@
+@@ -2106,6 +2289,37 @@
              server_slot & donor = *get_slot_by_id(slot.id_slot_donor);
  
              const bool same_task = donor.is_processing() && donor.task->id == slot.id_task_donor;
@@ -1451,12 +1510,10 @@
              const bool is_pending = same_task &&
                  (donor.state == SLOT_STATE_WAIT_OTHER || donor.state == SLOT_STATE_STARTED || donor.state == SLOT_STATE_PROCESSING_PROMPT);
  
-@@ -3067,6 +3266,21 @@
-         }
- 
+@@ -3069,6 +3283,21 @@
          return true;
-+    }
-+
+     }
+ 
 +    // A checkpoint describes the live cache at save time. Serialization
 +    // discards masked rows, so read both ranges again after restoring it.
 +    bool glimmer_swa_covers(const server_slot & slot, int32_t next, const char * source) const {
@@ -1470,21 +1527,130 @@
 +        SLT_TRC(slot, "glimmer_swa source=%s next=%d target=[%d,%d] draft=[%d,%d] covered=%d\n",
 +                source, next, tgt.first, tgt.last, dft.first, dft.last, (int) ok);
 +        return ok;
++    }
++
+     // n_tokens_cur: the number of tokens added to the batch for the current slot
+     void create_checkpoint(server_slot & slot, const int64_t n_tokens_cur, llama_pos pos_min, llama_pos pos_max) {
+         const int id_task = slot.task->id;
+@@ -3400,6 +3629,10 @@
+ 
+                     const int id_task = task.id;
+ 
++                    if (glimmer_repro && task.type == SERVER_TASK_TYPE_COMPLETION) {
++                        // A different warm prefix also changes microbatch boundaries.
++                        task.params.cache_prompt = false;
++                    }
+                     const auto plan = slot_sched.select(get_slot_infos(), task, get_task_lora(task), prompt_cache.get());
+ 
+                     server_slot * slot = plan.id_slot == -1 ? nullptr : get_slot_by_id(plan.id_slot);
+@@ -4165,6 +4398,67 @@
+         });
      }
  
-     // n_tokens_cur: the number of tokens added to the batch for the current slot
-@@ -4285,7 +4499,9 @@
++    // Negative means the normal continuous batching policy. Keep dependent
++    // tasks, preemption, partial drafts and prefix handoffs on that path.
++    int glimmer_compute_slot() {
++        if ((!glimmer_repro && !glimmer_byield) || slots.size() < 2) {
++            return -1;
++        }
++        const int count = (int) slots.size();
++        server_slot * long_slot = nullptr;
++        server_slot * peer = nullptr;
++        for (int i = 0; i < count; ++i) {
++            auto & slot = slots[(glimmer_next + i) % count];
++            if (!slot.is_processing()) {
++                continue;
++            }
++            if (!slot.task || slot.task->type != SERVER_TASK_TYPE_COMPLETION ||
++                    slot.task->is_parent() || slot.task->is_child() ||
++                    (slot.state != SLOT_STATE_STARTED && slot.state != SLOT_STATE_PROCESSING_PROMPT &&
++                     slot.state != SLOT_STATE_GENERATING) ||
++                    slot.n_tokens_split >= 0 || slot.shares_cells || !slot.spec_draft.empty() ||
++                    (!glimmer_repro && (slot.task->tokens.n_media() || !slot.can_split()))) {
++                return -1;
++            }
++            if (!long_slot) {
++                long_slot = &slot;
++            } else if (!peer) {
++                peer = &slot;
++            } else if (!glimmer_repro) {
++                return -1;
++            }
++        }
++        if (!peer) {
++            return -1;
++        }
++        if (glimmer_repro) {
++            // Both slots remain live, but a decode step never shares a
++            // matrix shape or an input chunk with another request.
++            glimmer_next = (long_slot->id + 1) % count;
++            return long_slot->id;
++        }
++        if (long_slot->state != SLOT_STATE_PROCESSING_PROMPT) {
++            std::swap(long_slot, peer);
++        }
++        if (long_slot->state != SLOT_STATE_PROCESSING_PROMPT || !long_slot->can_batch_with(*peer)) {
++            return -1;
++        }
++        const int a = long_slot->task->id, b = peer->task->id;
++        if (peer->state == SLOT_STATE_GENERATING && glimmer_turn.take(a, b)) {
++            return peer->id;
++        }
++        const int left = long_slot->task->n_tokens() - long_slot->prompt.n_tokens();
++        if (peer->state == SLOT_STATE_STARTED && glimmer_schedule::may_yield(
++                left, peer->task->n_tokens(), llama_n_batch(ctx_tgt), long_slot->glimmer_yielded)) {
++            long_slot->glimmer_yielded = true;
++            glimmer_turn = { a, b, 6 };
++            SLT_INF(*long_slot, "glimmer_byield peer=%d remaining=%d short=%d\n",
++                    b, left, peer->task->n_tokens());
++            return peer->id;
++        }
++        return -1;
++    }
++
+     void pre_decode() {
+         start_waiting_slots();
+         // the recomputed tokens of a paused request are decoded by now, it goes on where it was
+@@ -4254,6 +4548,7 @@
+ 
+         // start populating the batch for this iteration
+         batch.clear();
++        const int compute_slot = glimmer_compute_slot();
+ 
+         // track if given slot can be batched with slots already in the batch
+         auto & slot_batched = batch.slot_batched;
+@@ -4285,7 +4580,9 @@
              // env SPEC_TREE_TOTAL: nodes of all trees of a batch. Above 32 the kernels read the weights twice (RTX 3090: 45 instead of 20 ms)
              static const int32_t n_total = [] { const char * e = getenv("SPEC_TREE_TOTAL"); return e ? atoi(e) : 32; }();
              const int32_t n_max = std::min<int32_t>(std::min(64, std::max(n_total, 8*n_gen)), llama_n_ubatch(ctx_tgt));
 -            const int32_t n_res = std::min(n_tree, n_max/n_gen/8*8);
 +            // Three generators share 30 of the 32 rows on Turing. The block
 +            // mask covers a group that straddles two sequences with their union.
-+            const int32_t n_res = std::min(n_tree, n_max/n_gen);
++            const int32_t n_res = std::min(n_tree, n_max/(glimmer_repro ? (int) slots.size() : n_gen));
              // a batch with trees must not fail for lack of cells: it cannot be retried in smaller parts
              const int64_t n_need = (int64_t) n_gen*n_res + (others ? llama_n_batch(ctx_tgt) : 0) + 256;
              return n_res >= 8 && (int64_t) llama_n_ctx(ctx_tgt) - n_used >= n_need ? n_res : 0;
-@@ -4507,6 +4723,15 @@
+@@ -4293,6 +4590,9 @@
+ 
+         // determine which slots are generating and drafting
+         iterate(slots, [&](server_slot & slot) {
++            if (compute_slot >= 0 && slot.id != compute_slot) {
++                return;
++            }
+             if (slot.state != SLOT_STATE_GENERATING || slot.task->type == SERVER_TASK_TYPE_TTS || slot.task->type == SERVER_TASK_TYPE_REALTIME) {
+                 return;
+             }
+@@ -4458,6 +4758,9 @@
+             bool add_ok = true; // false means the batch is full, skip remaining slots
+ 
+             iterate(slots, [&](server_slot & slot) {
++                if (compute_slot >= 0 && slot.id != compute_slot) {
++                    return;
++                }
+                 if (!add_ok || batch.size() >= n_batch) {
+                     return; // batch is full, skip remaining slots
+                 }
+@@ -4507,6 +4810,15 @@
                  // this slot still has a prompt to be processed
                  if (slot.state == SLOT_STATE_PROCESSING_PROMPT || slot.state == SLOT_STATE_STARTED) {
                      const auto & input_tokens = slot.task->tokens;
@@ -1500,7 +1666,7 @@
  
                      // used to determine the number of tokens added to the batch for the current slot
                      const auto n_tokens_prev = batch.size();
-@@ -4688,6 +4913,10 @@
+@@ -4688,6 +5000,10 @@
                                  n_past = 0;
                              }
  
@@ -1511,7 +1677,7 @@
                              llama_pos pos_next = slot.prompt.tokens.pos_next(n_past);
  
                              // number of cached tokens shared with the new prompt, before any checkpoint is restored
-@@ -4698,7 +4927,8 @@
+@@ -4698,7 +5014,8 @@
  
                              if (n_past > 0 && n_past <= slot.prompt.n_tokens()) {
                                  const auto pos_min = llama_memory_seq_pos_min(llama_get_memory(ctx_tgt), slot.id);
@@ -1521,7 +1687,7 @@
                                      SLT_ERR(slot, "n_past = %d, slot.prompt.tokens.size() = %d, seq_id = %d, pos_min = %d\n", n_past, (int) slot.prompt.tokens.size(), slot.id, pos_min);
                                      GGML_ABORT("pos_min == -1, but n_past > 0 - should not happen: https://github.com/ggml-org/llama.cpp/pull/13833#discussion_r2116181237");
                                  }
-@@ -4746,19 +4976,31 @@
+@@ -4746,19 +5063,31 @@
                                      SLT_WRN(slot, "%s\n", st1.str().c_str());
                                  }
  
@@ -1559,7 +1725,7 @@
                                          reuse = {};
                                      } else {
                                          // restore the draft's speculative state
-@@ -4775,6 +5017,10 @@
+@@ -4775,6 +5104,10 @@
  
                                  pos_next = reuse.pos_next;
                                  n_past   = reuse.n_past;
@@ -1570,7 +1736,7 @@
                              }
  
                              {
-@@ -4800,6 +5046,11 @@
+@@ -4800,6 +5133,11 @@
  
                          slot.stats.n_prompt_cached    = n_past;
                          slot.stats.n_prompt_processed = 0;
@@ -1582,7 +1748,7 @@
  
                          metrics.add_prompt_cached(n_past);
  
-@@ -4873,7 +5124,12 @@
+@@ -4873,7 +5211,12 @@
                          alora_disabled_id = enabled_loras[0];
                      }
  
@@ -1596,7 +1762,7 @@
  
                      // make checkpoints only for completion tasks
                      do_checkpoint = do_checkpoint && slot.task->type == SERVER_TASK_TYPE_COMPLETION;
-@@ -4917,7 +5173,7 @@
+@@ -4917,7 +5260,7 @@
                          size_t n_tokens_out = 0;
                          int32_t res = 0;
                          queue_tasks.yield_to_queue([&]() {
@@ -1605,7 +1771,7 @@
                          });
  
                          if (res != 0) {
-@@ -4989,7 +5245,7 @@
+@@ -4989,7 +5332,7 @@
                          slot.prompt.tokens.push_back(cur_tok);
  
                          // break at the last user message, or at user messages at least min step past the last checkpoint
@@ -1614,7 +1780,7 @@
                              const auto pos = slot.prompt.n_tokens();
                              const auto & checkpoints = slot.prompt.checkpoints;
  
-@@ -5029,6 +5285,12 @@
+@@ -5029,6 +5372,12 @@
  
                      const bool is_user_start = spans.is_user_start(n_tokens_start);
                      const bool is_last_user_message = n_tokens_start == last_user_pos;
@@ -1627,7 +1793,7 @@
  
                      // entire prompt has been processed
                      if (slot.prompt.n_tokens() == slot.task->n_tokens()) {
-@@ -5049,9 +5311,20 @@
+@@ -5049,9 +5398,20 @@
  
                          slot.init_sampler();
                      } else {
@@ -1651,7 +1817,7 @@
                              do_checkpoint = false;
                          }
                      }
-@@ -5071,7 +5344,7 @@
+@@ -5071,7 +5431,7 @@
                      // no need to create checkpoints that are too close together, unless it's the last user message
                      do_checkpoint = do_checkpoint && (
                              slot.prompt.checkpoints.empty() ||
@@ -1660,7 +1826,19 @@
                              n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
                      SLT_DBG(slot, "main/do_checkpoint = %s, pos_min = %d, pos_max = %d\n", do_checkpoint ? "yes" : "no", pos_min, pos_max);
  
-@@ -5559,6 +5832,24 @@
+@@ -5415,7 +5775,10 @@
+         iterate(slots, [&](server_slot & slot) {
+             // optionally send prompt processing progress
+             if (slot.state == SLOT_STATE_PROCESSING_PROMPT || slot.state == SLOT_STATE_DONE_PROMPT) {
+-                if (slot.task->params.stream && slot.task->params.return_progress) {
++                if (slot.task->params.stream && slot.task->params.return_progress &&
++                    (!(glimmer_repro || glimmer_byield) ||
++                     std::any_of(batch.tokens.begin() + off, batch.tokens.begin() + off + n_batch_tokens,
++                         [&](const auto & t) { return t.is_prompt && t.id_slot == slot.id; }))) {
+                     send_partial_response(slot, {}, true);
+                 }
+             }
+@@ -5559,6 +5922,24 @@
                  if (!spec_tree.empty()) {
                      std::vector<int32_t> path;
                      accepted = common_sampler_sample_and_accept_tree(slot.smpl.get(), slot.ctx_tgt, spec_i_batch[0], spec_tree, path, &slot.spec_entropy);
@@ -1687,13 +1865,45 @@
                      }
 --- a/tools/server/server-slot-sched.cpp
 +++ b/tools/server/server-slot-sched.cpp
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  #include "server-slot-sched.h"
 +#include "glimmer-prefix.h"
++#include "glimmer-schedule.h"
  
  #include "common.h"
  #include "file-lock.h"
-@@ -1110,7 +1111,7 @@
+@@ -1087,6 +1089,30 @@
+         return {};
+     }
+ 
++    // A shared template can cover almost all of a small side request and
++    // still discard every useful checkpoint of a much larger conversation.
++    static const bool protect = glimmer_schedule::enabled("GLIMMER_SLOT_PROTECT");
++    if (protect && task.id_slot < 0 && task.type == SERVER_TASK_TYPE_COMPLETION &&
++            !task.is_parent() && !task.is_child() && task.n_tokens() <= 2048 &&
++            slots.size() > 1 && ret->prompt->n_tokens() >= 2048) {
++        const int shared = task.params.cache_prompt && !lora_should_clear_cache(ret->prompt->lora, lora)
++            ? (int) ret->prompt->tokens.get_common_prefix(task.tokens) : 0;
++        if (glimmer_schedule::protect(ret->prompt->n_tokens(), task.n_tokens(), shared,
++                shared > 0 && !is_other_chat(*ret->prompt, shared))) {
++            const auto idle = get_free_slot_infos(slots, slots.size(), ret->id);
++            for (const auto * spare : idle) {
++                if (spare->prompt->n_tokens() >= 2048) {
++                    continue;
++                }
++                SLT_INF(*ret, "glimmer_protect kept=%d shared=%d incoming=%d selected=%d\n",
++                        ret->prompt->n_tokens(), shared, task.n_tokens(), spare->id);
++                ret = spare;
++                update_cache = true;
++                break;
++            }
++        }
++    }
++
+     // cache prompts only for the tasks that reuse them
+     if (prompt_cache == nullptr || task.is_stateless()) {
+         return { ret->id, false };
+@@ -1110,7 +1136,7 @@
      return get_reuse(n, has_new_tokens, 0, INT32_MAX).n_past;
  }
  
@@ -1702,7 +1912,7 @@
      server_slot_donor ret;
  
      int32_t n_done_best = 0;
-@@ -1121,10 +1122,16 @@
+@@ -1121,10 +1147,16 @@
          }
  
          // what the slot has now, and what it has once its prompt is processed
