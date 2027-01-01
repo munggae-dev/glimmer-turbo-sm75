@@ -21,7 +21,8 @@ case "$batch" in 512|1024|1536) ;; *) echo "BATCH must be 512, 1024, or 1536" >&
 ram=${CACHE_RAM:-0}
 export SPEC_TREE_TOTAL=${SPEC_TREE_TOTAL:-32}
 case "$slots" in 1|2|3|4) ;; *) echo 'SLOTS must be 1, 2, 3 or 4' >&2; exit 2;; esac
-for key in GLIMMER_SLOT_PROTECT GLIMMER_REPRO GLIMMER_BYIELD GLIMMER_SPLIT_PREFILL GLIMMER_GRAPH_BUCKETS GLIMMER_GRAPH_TRACE GLIMMER_TREE_TRACE; do
+for key in GLIMMER_SLOT_PROTECT GLIMMER_REPRO GLIMMER_BYIELD GLIMMER_SPLIT_PREFILL GLIMMER_GRAPH_BUCKETS GLIMMER_GRAPH_TRACE GLIMMER_TREE_TRACE \
+           GLIMMER_DEVICE_COPY GLIMMER_MEDIA_PREFIX GLIMMER_SLOT_TRACE; do
     case "${!key:-0}" in 0|1) ;; *) echo "$key must be 0 or 1" >&2; exit 2;; esac
 done
 export GLIMMER_TREE_POLICY=${GLIMMER_TREE_POLICY:-static}
@@ -108,6 +109,39 @@ case "$GLIMMER_SWA_EARLY" in 0|1) ;; *) echo 'GLIMMER_SWA_EARLY must be 0 or 1' 
 case "$GLIMMER_PREFIX_COPY" in 0|1) ;; *) echo 'GLIMMER_PREFIX_COPY must be 0 or 1' >&2; exit 2;; esac
 if [[ $slots != 1 || $prompt_mode == legacy ]]; then GLIMMER_SWA_EARLY=0; fi
 if [[ $slots == 1 || $prompt_mode == legacy ]]; then GLIMMER_PREFIX_COPY=0; fi
+# v0.7 session controls are opt-in and apply only to the patched server.
+export GLIMMER_SESSION_MIB=${GLIMMER_SESSION_MIB:-0}
+export GLIMMER_WARM_MIB=${GLIMMER_WARM_MIB:-256}
+if [[ ! $GLIMMER_SESSION_MIB =~ ^(0|[1-9][0-9]{0,3})$ ]] || (( GLIMMER_SESSION_MIB > 8192 )); then
+    echo 'GLIMMER_SESSION_MIB must be 0..8192' >&2; exit 2
+fi
+if [[ ! $GLIMMER_WARM_MIB =~ ^[1-9][0-9]{0,3}$ ]] || (( GLIMMER_WARM_MIB > 2048 )); then
+    echo 'GLIMMER_WARM_MIB must be 1..2048' >&2; exit 2
+fi
+if [[ ${GLIMMER_DEVICE_COPY:-0} == 1 || ${GLIMMER_MEDIA_PREFIX:-0} == 1 ]]; then
+    if [[ $GLIMMER_PREFIX_COPY != 1 || $slots == 1 ]]; then
+        echo 'Device and media prefix copy require multi-slot prefix copying' >&2; exit 2
+    fi
+    if [[ ${GLIMMER_MEDIA_PREFIX:-0} == 1 && $vision != 1 ]]; then
+        echo 'GLIMMER_MEDIA_PREFIX requires VISION=1' >&2; exit 2
+    fi
+fi
+if [[ $GLIMMER_SESSION_MIB != 0 || -n ${GLIMMER_WARM_DIR:-} ]]; then
+    if [[ $mode == stock || ${GLIMMER_REPRO:-0} == 1 ]]; then
+        echo 'Session reuse requires the patched server with GLIMMER_REPRO=0' >&2; exit 2
+    fi
+fi
+if [[ -n ${GLIMMER_WARM_DIR:-} ]]; then
+    if [[ $GLIMMER_WARM_DIR != /* || ! -d $GLIMMER_WARM_DIR || -L $GLIMMER_WARM_DIR ||
+          ! -O $GLIMMER_WARM_DIR || $(stat -c '%a' -- "$GLIMMER_WARM_DIR") != 700 ]]; then
+        echo 'GLIMMER_WARM_DIR must be a private absolute directory (mode 0700)' >&2; exit 2
+    fi
+    warm_id=$(
+        { sha256sum versions.env patches/sm75.patch llama.cpp/models/templates/muse-glimmer-1.5.jinja
+          printf '%s\n' "$ctx" "$slots" "$batch" "$vision" "$GGML_CUDA_U4_BITS" "$prompt_mode" "$GLIMMER_ATTN_W8" "$GLIMMER_KV_TILE" "${GLIMMER_SPLIT_PREFILL:-0}"
+        } | sha256sum | cut -d' ' -f1)
+    export GLIMMER_WARM_BUILD="$warm_id"
+fi
 echo "SM75 prefix_copy=$GLIMMER_PREFIX_COPY swa_early=$GLIMMER_SWA_EARLY"
 echo "SM75 kv_tile=$GLIMMER_KV_TILE swa_periodic=$GLIMMER_SWA_PERIODIC"
 echo "SM75 prefill_mode=$prompt_mode prefill_min=$GLIMMER_PREFILL_MIN batch=$batch"

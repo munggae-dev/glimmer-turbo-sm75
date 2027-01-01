@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.0 · Unreleased
+
+[Session guide](docs/sessions.md) · [한국어 안내](docs/sessions.ko.md) · [Roadmap](docs/roadmap.md)
+
+- Restore an explicitly registered system and tool prefix after a server restart on Linux. Reject stale, mismatched and damaged snapshots.
+- Keep bounded in-process snapshots for long chats and validate target and draft positions before reuse.
+- Copy eligible text prefixes between private GPU cells with a host fallback. In two-slot vision, optionally stop sharing at the first image in either input.
+- Add automatic assignment diagnostics, restart and eviction checks, and long-context image tests. All new runtime features default to off.
+
 ## v0.6.3 · 2027-01-01 · Experimental
 
 This release includes the v0.6.1 and v0.6.2 development milestones. All new controls are opt-in. [Option guide](docs/experiments.md) · [한국어 안내](docs/experiments.ko.md) · [Development measurements](benchmarks/experiments/README.md) · [Follow-up comparison](benchmarks/experiments/comparison.md)

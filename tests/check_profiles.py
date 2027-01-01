@@ -12,8 +12,20 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        for name in ("run.sh", "versions.env"):
+        for name in ("run.sh", "versions.env", "patches/sm75.patch"):
+            (root / name).parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(ROOT / name, root / name)
+        template = root / "llama.cpp/models/templates/muse-glimmer-1.5.jinja"
+        template.parent.mkdir(parents=True)
+        template.write_text("test template")
+        warm = root / "warm"
+        warm.mkdir(mode=0o700)
+        unsafe = root / "shared"
+        unsafe.mkdir()
+        unsafe.chmod(0o755)
+        alias = root / "alias"
+        alias.symlink_to(warm, target_is_directory=True)
+        profiles = 0
         models = root / "models"
         models.mkdir()
         for line in (root / "versions.env").read_text().splitlines():
@@ -29,6 +41,8 @@ def main():
         stub.chmod(0o700)
 
         def check(slots, vision, mode, copy="0", batch="1536", **options):
+            nonlocal profiles
+            profiles += 1
             proc = subprocess.run(
                 ["./run.sh"], check=False, cwd=root, text=True, capture_output=True, timeout=10,
                 env=dict(PATH=os.environ["PATH"], BASELINE_BIN=str(stub), SLOTS=str(slots), VISION=str(vision), **options)
@@ -41,6 +55,11 @@ def main():
             assert env["GLIMMER_PREFILL_MODE"] == mode
             assert env["GLIMMER_PREFIX_COPY"] == copy
             assert env["GLIMMER_VISION_CACHE_MIB"] == options.get("GLIMMER_VISION_CACHE_MIB", "0")
+            assert env["GLIMMER_SESSION_MIB"] == options.get("GLIMMER_SESSION_MIB", "0")
+            if options.get("GLIMMER_WARM_DIR"):
+                assert len(env["GLIMMER_WARM_BUILD"]) == 64
+            for key in ("GLIMMER_DEVICE_COPY", "GLIMMER_MEDIA_PREFIX", "GLIMMER_SLOT_TRACE"):
+                assert env.get(key, "0") == options.get(key, "0")
             assert ("--mmproj" in args) == bool(vision)
             assert ("--no-mmproj" in args) != bool(vision)
             split = options.get("GLIMMER_REPRO") == "1" and slots > 1
@@ -80,7 +99,25 @@ def main():
         check(2, 0, "reject", GLIMMER_TREE_POLICY="adaptive", GLIMMER_REPRO="1")
         check(2, 0, "reject", GLIMMER_TREE_POLICY="adaptive", NODES="8")
         check(2, 0, "reject", GLIMMER_TREE_POLICY="adaptive", MODE="chain")
-        print("32 launcher profiles passed")
+        check(2, 1, "8", "1", GLIMMER_DEVICE_COPY="1", GLIMMER_MEDIA_PREFIX="1",
+              GLIMMER_SESSION_MIB="512", GLIMMER_WARM_DIR=str(warm), GLIMMER_SLOT_TRACE="1")
+        check(2, 0, "8", "1", GLIMMER_DEVICE_COPY="1", GLIMMER_SESSION_MIB="8192")
+        check(1, 0, "8", GLIMMER_SESSION_MIB="64", GLIMMER_WARM_DIR=str(warm))
+        check(2, 1, "reject", GLIMMER_MEDIA_PREFIX="1", GLIMMER_PREFIX_COPY="0")
+        check(2, 0, "reject", GLIMMER_MEDIA_PREFIX="1")
+        check(1, 0, "reject", GLIMMER_DEVICE_COPY="1")
+        check(2, 0, "reject", GLIMMER_SESSION_MIB="8193")
+        check(2, 0, "reject", GLIMMER_SESSION_MIB="-1")
+        check(2, 0, "reject", GLIMMER_WARM_MIB="0")
+        check(2, 1, "reject", GLIMMER_WARM_MIB="2049")
+        check(2, 0, "reject", GLIMMER_REPRO="1", GLIMMER_SESSION_MIB="256")
+        check(2, 1, "reject", GLIMMER_REPRO="1", GLIMMER_WARM_DIR=str(warm))
+        check(2, 1, "reject", GLIMMER_DEVICE_COPY="yes")
+        check(2, 1, "reject", GLIMMER_SLOT_TRACE="yes")
+        check(1, 0, "reject", GLIMMER_SESSION_MIB="64", MODE="stock")
+        for path in (unsafe, alias, "relative", root / "missing"):
+            check(2, 1, "reject", GLIMMER_WARM_DIR=str(path))
+        print(f"{profiles} launcher profiles passed")
 
 
 if __name__ == "__main__":

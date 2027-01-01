@@ -34,13 +34,13 @@ On v0.5.0, `SLOTS=4 CTX=262144 ./run.sh` enables cross-slot prefix copying for o
 
 Look for `glimmer_prefix_copy=1` at startup and `glimmer_prefix restored` in the server log. Check the actual count in `timings.cache_n`. To compare with copying disabled, restart with `SLOTS=4 CTX=262144 GLIMMER_PREFIX_COPY=0 ./run.sh`. The default one-slot server cannot copy from another slot. On the [four-client benchmark](../benchmarks/prefix/README.md), the best batch-time reduction of 67.3% required a shared 7,675-token prefix. Different 4K documents saw a 1.6% difference.
 
-Copying uses temporary host memory even when `CACHE_RAM=0`. The largest measured transfer for 7,675 tokens needed about 133 MiB. Clients on the same server must trust each other. Disable copying for independent workloads that must avoid cross-request reuse.
+The default copy path uses temporary host memory even when `CACHE_RAM=0`. The [v0.7.0 session guide](sessions.md) covers opt-in on-device copies and separate snapshot budgets. The largest measured transfer for 7,675 tokens needed about 133 MiB. Clients on the same server must trust each other. Disable copying for independent workloads that must avoid cross-request reuse.
 
 ## Controls
 
 | Setting | Default | Effect |
 |---|---:|---|
-| `SLOTS` | 1 | One to four text slots or up to two [vision slots](vision.md). The launcher enables unified KV automatically above one. |
+| `SLOTS` | 1 | One to four text slots or up to two [vision slots](vision.md). The launcher enables unified KV automatically above one unless repeatability mode is enabled. |
 | `GLIMMER_PREFIX_COPY` | 1 for 2–4 optimized text slots | Reuse an identical leading sequence from an active request. Set to 0 to opt out. |
 | `GLIMMER_SWA_EARLY` | 0 | Extra reuse within a single slot. May change outputs. |
 | `SPEC_TREE_TOTAL` | 32 | Target number of nodes across the active draft trees. Multiples of eight from 8 through 64. The server reserves at least eight per generating slot when space allows. |

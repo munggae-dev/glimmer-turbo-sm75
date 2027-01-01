@@ -1014,6 +1014,172 @@
      ggml_cuda_u4_plan plan;
      if (!ggml_cuda_u4_make_plan(cgraph, i, plan) || plan.last == i || (source && plan.lora_a)) {
          return 0;
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -7,6 +7,7 @@
+ #include "llama-impl.h"
+ #include "llama-batch.h"
+ #include "llama-io.h"
++#include "llama-glimmer-copy.h"
+ #include "llama-memory.h"
+ #include "llama-mmap.h"
+ #include "llama-model.h"
+@@ -5603,6 +5604,28 @@
+     return llama_state_seq_get_size_ext(ctx, seq_id, 0);
+ }
+ 
++size_t llama_glimmer_copy_seq(llama_context * ctx, llama_seq_id src, llama_seq_id dst) {
++    if (!ctx || src == dst || src < 0 || dst < 0 ||
++        (uint32_t) src >= llama_n_seq_max(ctx) || (uint32_t) dst >= llama_n_seq_max(ctx)) {
++        return 0;
++    }
++    auto * mem = ctx->get_memory();
++    if (!mem || mem->seq_pos_max(src) < 0 || mem->seq_pos_max(dst) >= 0) {
++        return 0;
++    }
++    try {
++        ctx->synchronize();
++        llama_glimmer_copy io;
++        mem->state_write(io, src, 0);
++        mem->state_read(io, dst, 0);
++        return io.commit();
++    } catch (const std::exception & e) {
++        mem->seq_rm(dst, -1, -1);
++        LLAMA_LOG_WARN("%s: %s\n", __func__, e.what());
++        return 0;
++    }
++}
++
+ size_t llama_state_seq_get_data(llama_context * ctx, uint8_t * dst, size_t size, llama_seq_id seq_id) {
+     return llama_state_seq_get_data_ext(ctx, dst, size, seq_id, 0);
+ }
+--- a/src/llama-ext.h
++++ b/src/llama-ext.h
+@@ -34,6 +34,9 @@
+ 
+ // FIXME temporary function for better error messages
+ LLAMA_API bool llama_arch_supports_save(llm_arch arch);
++
++// Synchronous copy into independent, empty KV cells. Returns device bytes copied.
++LLAMA_API size_t llama_glimmer_copy_seq(llama_context * ctx, llama_seq_id src, llama_seq_id dst);
+ 
+ LLAMA_API bool llama_uses_kv_rows(const struct llama_context * ctx);
+ 
+--- /dev/null
++++ b/src/llama-glimmer-copy.h
+@@ -0,0 +1,112 @@
++#pragma once
++
++#include "ggml-backend.h"
++#include "ggml-cpp.h"
++#include "llama-io.h"
++
++#include <algorithm>
++#include <cstring>
++#include <stdexcept>
++#include <vector>
++
++// Reuse the KV serializer's cell selection and allocation. Keep only metadata
++// on the host. Tensor spans borrow live, synchronized device rows for one call.
++class llama_glimmer_copy final : public llama_io_write_i, public llama_io_read_i {
++    struct span {
++        ggml_tensor * tensor;
++        size_t offset;
++        size_t size;
++    };
++    struct transfer {
++        ggml_tensor * tensor;
++        size_t from;
++        size_t to;
++        size_t size;
++    };
++
++    std::vector<uint8_t> metadata;
++    std::vector<span> ranges;
++    std::vector<transfer> copies;
++    size_t cursor = 0;
++    size_t current = 0;
++    size_t bytes = 0;
++
++    static void check(bool ok) {
++        if (!ok) {
++            throw std::runtime_error("incompatible Glimmer KV copy");
++        }
++    }
++
++    static void validate(ggml_tensor * t, size_t off, size_t n) {
++        const size_t len = ggml_nbytes(t);
++        const size_t unit = ggml_type_size(t->type);
++        check(off <= len && n <= len - off && off % unit == 0 && n % unit == 0);
++        check(t->buffer && !ggml_backend_buffer_is_host(t->buffer));
++        auto * dev = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(t->buffer));
++        check(dev && ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_GPU);
++    }
++
++public:
++    void write(const void * src, size_t n) override {
++        const auto * first = static_cast<const uint8_t *>(src);
++        metadata.insert(metadata.end(), first, first + n);
++    }
++
++    void read(void * dst, size_t n) override {
++        check(n <= metadata.size() - cursor);
++        std::memcpy(dst, metadata.data() + cursor, n);
++        cursor += n;
++    }
++
++    void write_tensor(ggml_tensor * t, size_t offset, size_t n) override {
++        validate(t, offset, n);
++        if (n) {
++            ranges.push_back({t, offset, n});
++        }
++    }
++
++    void read_tensor(ggml_tensor * t, size_t offset, size_t n) override {
++        validate(t, offset, n);
++        // A fragmented donor and its receiver can have different run lengths.
++        while (n) {
++            check(current < ranges.size());
++            span & s = ranges[current];
++            check(t == s.tensor);
++            const size_t len = std::min(n, s.size);
++            check(s.offset + len <= offset || offset + len <= s.offset);
++            copies.push_back({t, s.offset, offset, len});
++            bytes += len;
++            s.offset += len;
++            offset += len;
++            s.size -= len;
++            n -= len;
++            if (!s.size) {
++                ++current;
++            }
++        }
++    }
++
++    size_t n_bytes() override { return bytes; }
++
++    size_t commit() {
++        check(cursor == metadata.size() && current == ranges.size() && !copies.empty());
++        // No GPU allocations or writes until the entire restore plan is valid.
++        ggml_context_ptr scratch(ggml_init({2 * copies.size() * ggml_tensor_overhead(), nullptr, true}));
++        check(scratch != nullptr);
++        std::vector<const ggml_tensor *> src;
++        std::vector<ggml_tensor *> dst;
++        src.reserve(copies.size());
++        dst.reserve(copies.size());
++        for (const auto & c : copies) {
++            const int64_t n = c.size / ggml_type_size(c.tensor->type) * ggml_blck_size(c.tensor->type);
++            auto * from = ggml_view_1d(scratch.get(), c.tensor, n, c.from);
++            auto * to   = ggml_view_1d(scratch.get(), c.tensor, n, c.to);
++            ggml_backend_view_init(from);
++            ggml_backend_view_init(to);
++            src.push_back(from);
++            dst.push_back(to);
++        }
++        ggml_backend_tensor_copy_n(src.data(), dst.data(), dst.size());
++        return bytes;
++    }
++};
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
 @@ -2024,6 +2024,12 @@
@@ -1222,6 +1388,287 @@
 +
 +} // namespace glimmer_schedule
 --- /dev/null
++++ b/tools/server/glimmer-session.h
+@@ -0,0 +1,278 @@
++#pragma once
++
++#include "server-slot-sched.h"
++#include "hash/hash.h"
++
++#include <algorithm>
++#include <array>
++#include <cerrno>
++#include <cstdlib>
++#include <cstring>
++#include <list>
++#include <stdexcept>
++#include <string>
++#include <vector>
++
++#ifdef __linux__
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
++
++namespace glimmer_session {
++
++constexpr size_t mib = 1024 * 1024;
++constexpr int min_session = 2048;
++
++// Keep one prefill tile private on long documents. A request number or
++// trailing edit often changes several tokens before the logits position.
++constexpr int capture_end(int text_end, int total) {
++    const int tail = total >= 16384 ? 128 : 1;
++    return std::min(text_end, total - tail);
++}
++
++struct snapshot {
++    llama_tokens tokens;
++    server_prompt_data kv;
++    std::vector<uint8_t> spec;
++
++    size_t bytes() const {
++        return tokens.size() * sizeof(llama_token) + kv.size() + spec.size();
++    }
++};
++
++// Only completed text prefixes can enter the process-local cache.
++// The caller never has to load a shorter match over a longer live prefix.
++class cache {
++    std::list<snapshot> entries;
++    size_t limit = 0;
++    size_t used = 0;
++
++public:
++    void reset(size_t bytes) {
++        entries.clear();
++        used = 0;
++        limit = bytes;
++    }
++
++    size_t capacity() const { return limit; }
++    size_t size() const { return used; }
++
++    const snapshot * best(const server_tokens & input, int have, int end) {
++        auto best = entries.end();
++        for (auto it = entries.begin(); it != entries.end(); ++it) {
++            const int n = (int) it->tokens.size();
++            if (n > have && n <= end && (size_t) n < input.size() && std::equal(it->tokens.begin(), it->tokens.end(), &input[0])) {
++                have = n;
++                best = it;
++            }
++        }
++        if (best == entries.end()) {
++            return nullptr;
++        }
++        entries.splice(entries.begin(), entries, best);
++        return &entries.front();
++    }
++
++    bool put(snapshot && entry) {
++        const size_t n = entry.bytes();
++        if (!limit || n > limit || entry.tokens.empty()) {
++            return false;
++        }
++        for (auto it = entries.begin(); it != entries.end(); ++it) {
++            if (it->tokens == entry.tokens) {
++                used -= it->bytes();
++                entries.erase(it);
++                break;
++            }
++        }
++        while (used > limit - n) {
++            used -= entries.back().bytes();
++            entries.pop_back();
++        }
++        entries.push_front(std::move(entry));
++        used += n;
++        return true;
++    }
++
++    void discard_front() {
++        if (!entries.empty()) {
++            used -= entries.front().bytes();
++            entries.pop_front();
++        }
++    }
++};
++
++// One administrator-approved text prefix per private directory. A request
++// cannot nominate a prefix, a key, or a path. Never persist a prompt suffix.
++class warm_cache {
++    using digest = std::array<uint8_t, 32>;
++    struct header {
++        uint64_t main_size;
++        uint64_t draft_size;
++        uint64_t spec_size;
++        digest identity;
++        digest main_hash;
++        digest draft_hash;
++        digest spec_hash;
++    };
++    static_assert(sizeof(header) == 152, "unexpected Glimmer warm header");
++    int count = 0;
++    size_t limit = 0;
++    std::string compat;
++    std::string approved;
++    digest identity{};
++#ifdef __linux__
++    struct descriptor {
++        int fd = -1;
++        explicit descriptor(int fd = -1) : fd(fd) {}
++        descriptor(const descriptor &) = delete;
++        descriptor & operator=(const descriptor &) = delete;
++        ~descriptor() { if (fd >= 0) ::close(fd); }
++    } dir;
++
++    static bool valid(int fd, bool directory, uint64_t & bytes) {
++        struct stat st{};
++        if (fd < 0 || fstat(fd, &st) || st.st_uid != geteuid() || (st.st_mode & 0077)) {
++            return false;
++        }
++        bytes = (uint64_t) st.st_size;
++        return directory ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode) && st.st_nlink == 1;
++    }
++
++    int open_file(const char * name) const {
++        return openat(dir.fd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
++    }
++
++    static bool read_full(int fd, void * p, size_t n) {
++        auto * dst = static_cast<uint8_t *>(p);
++        while (n) {
++            const ssize_t got = ::read(fd, dst, n);
++            if (got < 0 && errno == EINTR) continue;
++            if (got <= 0) return false;
++            dst += got;
++            n -= got;
++        }
++        return true;
++    }
++
++    static bool write_full(int fd, const void * p, size_t n) {
++        auto * src = static_cast<const uint8_t *>(p);
++        while (n) {
++            const ssize_t sent = ::write(fd, src, n);
++            if (sent < 0 && errno == EINTR) continue;
++            if (sent <= 0) return false;
++            src += sent;
++            n -= sent;
++        }
++        return true;
++    }
++
++    static digest checksum(const std::vector<uint8_t> & v) {
++        return v.empty() ? digest{} : hash_sha256(v.data(), v.size());
++    }
++
++    bool load_approval() {
++        descriptor file(open_file("prefix.id"));
++        uint64_t size;
++        char buf[80]{};
++        if (!valid(file.fd, false, size) || size < 67 || size >= sizeof(buf) ||
++            !read_full(file.fd, buf, size)) return false;
++        char * end = nullptr;
++        const long n = std::strtol(buf, &end, 10);
++        if (n <= 0 || n > 1048576 || *end != ' ' || end + 1 - buf + 65 != (long) size ||
++            buf[size - 1] != '\n' || std::strspn(end + 1, "0123456789abcdef") != 64) return false;
++        approved.assign(end + 1, 64);
++        const std::string key = "glimmer-warm-v1:" + compat + ":" + std::to_string(n) + ":" + approved;
++        identity = hash_sha256(key.data(), key.size());
++        count = (int) n;
++        return true;
++    }
++#endif
++
++public:
++    size_t capacity() const { return limit; }
++
++    void reset(const char * path, size_t bytes, const std::string & profile) {
++        count = 0;
++        limit = 0;
++        compat = profile;
++#ifdef __linux__
++        if (dir.fd >= 0) {
++            ::close(dir.fd);
++            dir.fd = -1;
++        }
++        if (!path || !*path) return;
++        dir.fd = ::open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
++        uint64_t size;
++        if (path[0] != '/' || !valid(dir.fd, true, size) || profile.empty()) {
++            throw std::runtime_error("GLIMMER_WARM_DIR needs an owned, private absolute directory");
++        }
++        limit = bytes;
++#else
++        (void) bytes;
++        if (path && *path) throw std::runtime_error("GLIMMER_WARM_DIR requires Linux");
++#endif
++    }
++
++    int match(const server_tokens & input, int end) {
++#ifdef __linux__
++        if (!limit || (!count && !load_approval()) || count > end || (size_t) count >= input.size()) return 0;
++        return hash_sha256_hex(&input[0], count * sizeof(llama_token)) == approved ? count : 0;
++#else
++        (void) input; (void) end;
++        return 0;
++#endif
++    }
++
++    bool load(snapshot & s) const {
++#ifdef __linux__
++        if (!count) return false;
++        descriptor file(open_file("prefix.kv"));
++        uint64_t size;
++        header h{};
++        if (!valid(file.fd, false, size) || size > limit || size < sizeof(h) ||
++            !read_full(file.fd, &h, sizeof(h)) || h.identity != identity ||
++            !h.main_size || !h.draft_size || h.main_size > size || h.draft_size > size ||
++            h.spec_size > size || sizeof(h) + h.main_size + h.draft_size + h.spec_size != size) return false;
++
++        s.kv.main.resize(h.main_size);
++        s.kv.drft.resize(h.draft_size);
++        s.spec.resize(h.spec_size);
++        return read_full(file.fd, s.kv.main.data(), h.main_size) &&
++               read_full(file.fd, s.kv.drft.data(), h.draft_size) &&
++               read_full(file.fd, s.spec.data(), h.spec_size) &&
++               h.main_hash == hash_sha256(s.kv.main.data(), h.main_size) &&
++               h.draft_hash == hash_sha256(s.kv.drft.data(), h.draft_size) &&
++               h.spec_hash == checksum(s.spec);
++#else
++        (void) s;
++        return false;
++#endif
++    }
++
++    bool save(const snapshot & s) const {
++#ifdef __linux__
++        const auto & a = s.kv.main;
++        const auto & b = s.kv.drft;
++        if (!count || (int) s.tokens.size() != count || a.empty() || b.empty() ||
++            sizeof(header) + s.kv.size() + s.spec.size() > limit ||
++            hash_sha256_hex(s.tokens.data(), count * sizeof(llama_token)) != approved) return false;
++        const header h{a.size(), b.size(), s.spec.size(), identity,
++                       hash_sha256(a.data(), a.size()), hash_sha256(b.data(), b.size()), checksum(s.spec)};
++        const auto tmp = ".prefix.kv." + std::to_string(getpid());
++        descriptor file(openat(dir.fd, tmp.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600));
++        if (file.fd < 0) return false;
++        const bool ok = write_full(file.fd, &h, sizeof(h)) && write_full(file.fd, a.data(), a.size()) &&
++            write_full(file.fd, b.data(), b.size()) && write_full(file.fd, s.spec.data(), s.spec.size()) &&
++            fsync(file.fd) == 0 && renameat(dir.fd, tmp.c_str(), dir.fd, "prefix.kv") == 0;
++        if (!ok) unlinkat(dir.fd, tmp.c_str(), 0);
++        return ok;
++#else
++        (void) s;
++        return false;
++#endif
++    }
++};
++
++} // namespace glimmer_session
+--- /dev/null
 +++ b/tools/server/glimmer-swa.h
 @@ -0,0 +1,32 @@
 +#pragma once
@@ -1339,7 +1786,19 @@
 +} // namespace glimmer_vision
 --- a/tools/server/server-common.h
 +++ b/tools/server/server-common.h
-@@ -452,6 +452,10 @@
+@@ -222,6 +222,11 @@
+     const mtmd::input_chunk_ptr & find_chunk(size_t idx) const;
+ 
+     size_t n_media() const { return map_idx_to_media.size(); }
++
++    // The first chunk can start at zero. Never cut through its placeholders.
++    size_t text_prefix_size() const {
++        return map_idx_to_media.empty() ? tokens.size() : map_idx_to_media.begin()->first;
++    }
+ 
+     // find next media chunk after idx
+     // returns a pair of pointer to the chunk (nullptr if not found) and its start index in tokens
+@@ -452,6 +457,10 @@
      uint64_t n_draft_tokens      = 0;
      uint64_t n_draft_accepted    = 0;
      uint64_t n_draft_verif_steps = 0;
@@ -1362,7 +1821,15 @@
  #include "server-context.h"
  #include <atomic>
  #include <thread>
-@@ -28,6 +33,8 @@
+@@ -12,6 +17,7 @@
+ #include "server-realtime.h"
+ #include "server-schema.h"
+ #include "server-slot-sched.h"
++#include "glimmer-session.h"
+ #include "server-stream.h"
+ 
+ #include "build-info.h"
+@@ -28,6 +34,8 @@
  
  #include <algorithm>
  #include <cstddef>
@@ -1371,7 +1838,7 @@
  #include <cinttypes>
  #include <deque>
  #include <exception>
-@@ -300,6 +307,7 @@
+@@ -300,6 +308,7 @@
      // multimodal
      mtmd_context * mctx = nullptr;
      mtmd::batch_ptr mbatch = nullptr;
@@ -1379,7 +1846,7 @@
  
      struct tts_ctx {
          mtmd_helper::gen_audio ctx;
-@@ -384,6 +392,11 @@
+@@ -384,6 +393,13 @@
  
      // the batch of the prompt ends at this point: a waiting slot copies the state from here, -1 if none
      int32_t n_tokens_split = -1;
@@ -1388,10 +1855,12 @@
 +
 +    // A private KV import, rechecked on the first batch of this request.
 +    int32_t glimmer_import = 0;
++    int32_t glimmer_warm_end = -1;
++    int32_t glimmer_session_end = -1;
  
      // some cells of the sequence may belong to another slot too, they must not be shifted
      // set on both slots by copy_prefix_to(), stays until the sequence is removed
-@@ -444,7 +457,9 @@
+@@ -444,7 +460,9 @@
  
          prompt.clear();
  
@@ -1401,17 +1870,18 @@
      }
  
      std::vector<common_adapter_lora_info> lora;
-@@ -500,6 +515,9 @@
+@@ -500,6 +518,10 @@
          id_task_donor  = -1;
          n_tokens_donor = 0;
          n_tokens_split = -1;
++        glimmer_warm_end = glimmer_session_end = -1;
 +        glimmer_yielded = false;
 +        glimmer_cost = {};
 +        glimmer_import = 0;
  
          if (can_speculate()) {
              spec_draft.clear();
-@@ -901,6 +919,16 @@
+@@ -901,6 +923,16 @@
              SLT_INF(*this,
                      "draft acceptance = %0.5f (%5d accepted / %5d generated), mean len = %5.2f\n",
                      draft_ratio, n_draft_accepted, n_draft_total, mean_acc_len);
@@ -1428,7 +1898,7 @@
              SLT_TRC(*this,
                      "     acc per pos = (%s)\n", acceptance_rates_per_pos.c_str());
          }
-@@ -1030,16 +1058,22 @@
+@@ -1030,16 +1062,22 @@
  // note: this is not a member of server_slot because we want to run it inside yield_to_queue
  //       slot is passed as const to avoid accidental modification of the slot state
  //       some pointers are allowed to be used, they are not used by to_json()
@@ -1454,7 +1924,7 @@
              if (embd) {
                  struct cb_data_t {
                      common_speculative * spec;
-@@ -1079,6 +1113,10 @@
+@@ -1079,6 +1117,10 @@
                      return -1;
                  }
                  n_tokens_out = mtmd_input_chunk_get_n_tokens(chunk.get());
@@ -1465,13 +1935,18 @@
                  return 0; // success
              }
          }
-@@ -1235,6 +1273,15 @@
+@@ -1235,6 +1277,20 @@
  
      // n_swa for server_prompt::get_reuse(): 0 with a recurrent state, which holds one position only
      int32_t n_swa_reuse;
 +
 +    bool glimmer_swa_early = false;
 +    bool glimmer_prefix_copy = false;
++    bool glimmer_media_prefix = false;
++    bool glimmer_device_copy = false;
++    bool glimmer_slot_trace = false;
++    glimmer_session::cache glimmer_sessions;
++    glimmer_session::warm_cache glimmer_warm;
 +    bool glimmer_repro = false;
 +    bool glimmer_byield = false;
 +    bool glimmer_dynamic = false;
@@ -1481,7 +1956,7 @@
  
      // slots / clients
      std::vector<server_slot> slots;
-@@ -1680,6 +1727,56 @@
+@@ -1680,6 +1736,85 @@
          if (!spec && params_base.speculative.has_synth()) {
              SRV_ERR("%s", "synthetic acceptance requires an initialized speculative decoding context\n");
              return false;
@@ -1533,12 +2008,41 @@
 +            std::all_of(types.begin(), types.end(), [](auto t) {
 +                return t == COMMON_SPECULATIVE_TYPE_NONE || t == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2;
 +            });
++        glimmer_media_prefix = glimmer_prefix_copy && glimmer_vision && glimmer_schedule::enabled("GLIMMER_MEDIA_PREFIX");
++        glimmer_device_copy = glimmer_prefix_copy && glimmer_schedule::enabled("GLIMMER_DEVICE_COPY");
++        glimmer_slot_trace = glimmer_pair && glimmer_schedule::enabled("GLIMMER_SLOT_TRACE");
++        const auto cache_bytes = [](const char * key, int def, int max_mib) {
++            const char * value = std::getenv(key);
++            char * end = nullptr;
++            const long mib = value ? std::strtol(value, &end, 10) : def;
++            return (mib > 0 && mib <= max_mib && (!value || !*end)) ? (size_t) mib * glimmer_session::mib : 0;
++        };
++        const bool sessions = glimmer_pair && !glimmer_repro && !params_base.speculative.has_synth();
++        const char * path = sessions ? std::getenv("GLIMMER_WARM_DIR") : nullptr;
++        const char * build_id = std::getenv("GLIMMER_WARM_BUILD");
++        glimmer_sessions.reset(sessions ? cache_bytes("GLIMMER_SESSION_MIB", 0, 8192) : 0);
++        std::string compat;
++        if (path && *path && build_id && *build_id) {
++            compat = server_prompt_cache_disk_compat(params_base, llama_state_seq_compat_id(ctx_tgt),
++                    llama_state_seq_compat_id(ctx_dft)) + ":" + build_id;
++        }
++        try {
++            glimmer_warm.reset(path, cache_bytes("GLIMMER_WARM_MIB", 256, 2048), compat);
++        } catch (const std::exception & e) {
++            SRV_ERR("glimmer_warm: %s\n", e.what());
++            return false;
++        }
++        if (glimmer_media_prefix || glimmer_device_copy || glimmer_sessions.capacity() || glimmer_warm.capacity() || glimmer_slot_trace) {
++            SRV_INF("glimmer_sessions ram_mib=%zu warm_mib=%zu media_prefix=%d device_copy=%d trace=%d\n",
++                    glimmer_sessions.capacity()/glimmer_session::mib, glimmer_warm.capacity()/glimmer_session::mib,
++                    (int) glimmer_media_prefix, (int) glimmer_device_copy, (int) glimmer_slot_trace);
++        }
 +        if (early) {
 +            SRV_INF("glimmer_swa_early=%d window=%d\n", (int) glimmer_swa_early, n_swa_reuse);
          }
  
          // the copy shares the KV cells between 2 slots, and shifting a shared cell would move it for both
-@@ -1720,7 +1817,10 @@
+@@ -1720,7 +1855,10 @@
              can_share_prompt = reason == nullptr;
              slot_sched.donor_exact = share_prompt_exact;
  
@@ -1550,7 +2054,7 @@
                  SRV_INF("prompt sharing between slots is enabled%s\n", share_prompt_exact ? " (copy at the end of the shared tokens only)" : "");
              } else {
                  SRV_INF("prompt sharing between slots is disabled: %s\n", reason);
-@@ -1738,6 +1838,7 @@
+@@ -1738,6 +1876,7 @@
              slot.n_ctx   = n_ctx_slot();
  
              slot.mctx                   = mctx;
@@ -1558,15 +2062,16 @@
              slot.prompt.tokens.has_mtmd = mctx != nullptr;
  
              if (has_cap_tts()) {
-@@ -2061,9 +2162,20 @@
+@@ -2061,9 +2200,21 @@
              && task.n_tokens_shared == 0;
      }
  
-+    static bool can_copy_glimmer_task(const server_task & task) {
++    bool can_copy_glimmer_task(const server_task & task) const {
 +        // has_mtmd describes the tokenizer, including text-only chat with an
 +        // attached projector. Check actual chunks across the whole request.
 +        return can_share_task(task) && task.type == SERVER_TASK_TYPE_COMPLETION &&
-+            task.tokens.n_media() == 0 && task.params.n_cache_reuse == 0;
++            (task.tokens.n_media() == 0 || (glimmer_media_prefix && task.tokens.text_prefix_size() > 0)) &&
++            task.params.n_cache_reuse == 0;
 +    }
 +
      // a busy slot that the task can copy the start of its prompt from, call after the prompt cache update
@@ -1580,7 +2085,7 @@
              return {};
          }
  
-@@ -2081,6 +2193,12 @@
+@@ -2081,6 +2232,12 @@
                  && can_share_task(*other.task)
                  && are_lora_equal(other.lora, task_loras);
  
@@ -1593,7 +2098,7 @@
              const bool is_started = other.state != SLOT_STATE_IDLE && other.state != SLOT_STATE_WAIT_OTHER && other.state != SLOT_STATE_STARTED;
              infos[i].n_task_done = is_started ? other.prompt.n_tokens() : -1;
          }
-@@ -2088,12 +2206,95 @@
+@@ -2088,12 +2245,236 @@
          // the cached tokens are kept only if the adapters do not change
          const int32_t n_have = are_lora_equal(slot.lora, task_loras) ? slot.prompt.get_shareable_prefix(task.tokens, share_prompt_exact) : 0;
  
@@ -1631,7 +2136,8 @@
 +
 +    bool copy_glimmer_prefix(server_slot & dst, const server_slot & src, glimmer_prefix_state & saved) {
 +        const int32_t end = dst.n_tokens_donor;
-+        if (src.prompt.tokens.n_media() != 0 || end >= dst.task->n_tokens() || end >= src.task->n_tokens() ||
++        if (end < 1 || (size_t) end > std::min(src.task->tokens.text_prefix_size(), dst.task->tokens.text_prefix_size()) ||
++            src.prompt.tokens.n_media() != 0 || end >= dst.task->n_tokens() || end >= src.task->n_tokens() ||
 +            src.prompt.n_tokens() != end || src.prompt.tokens.get_common_prefix(dst.task->tokens) != (size_t) end ||
 +            !glimmer_at_split(src, end, "donor")) {
 +            return false;
@@ -1646,6 +2152,28 @@
 +        }
 +        if (needed > llama_n_ctx(ctx_tgt) || needed > llama_n_ctx(ctx_dft)) {
 +            return false;
++        }
++
++        if (glimmer_device_copy) {
++            const auto start = ggml_time_us();
++            auto tokens = src.prompt.tokens.clone();
++            std::vector<uint8_t> aux;
++            const bool has_aux = common_speculative_get_state(spec.get(), src.id, aux);
++            dst.mem.seq_rm(dst.id, -1, -1);
++            dst.prompt.tokens.clear();
++            dst.prompt.checkpoints.clear();
++            const size_t main = llama_glimmer_copy_seq(ctx_tgt, src.id, dst.id);
++            const size_t draft = main ? llama_glimmer_copy_seq(ctx_dft, src.id, dst.id) : 0;
++            if (main && draft && glimmer_at_split(dst, end, "device")) {
++                if (has_aux) common_speculative_set_state(spec.get(), dst.id, aux);
++                dst.prompt.tokens = std::move(tokens);
++                dst.glimmer_import = end;
++                SLT_INF(dst, "glimmer_prefix restored from_slot=%d from_task=%d tokens=%d ms=%.3f path=device bytes=%zu\n",
++                        src.id, src.task->id, end, (ggml_time_us()-start)/1000.0, main+draft);
++                return true;
++            }
++            dst.mem.seq_rm(dst.id, -1, -1);
++            SLT_WRN(dst, "%s", "glimmer_device fallback to host\n");
 +        }
 +
 +        if (saved.task_id != src.task->id) {
@@ -1681,6 +2209,124 @@
 +        SLT_INF(dst, "glimmer_prefix restored from_slot=%d from_task=%d tokens=%d ms=%.3f\n",
 +                src.id, src.task->id, end, (ggml_time_us() - start) / 1000.0);
 +        return true;
++    }
++
++    bool glimmer_session_task(const server_slot & slot) const {
++        if ((!glimmer_warm.capacity() && !glimmer_sessions.capacity()) || !slot.task) return false;
++        const auto & task = *slot.task;
++        return !slot.shares_cells && slot.lora.empty() && can_share_task(task) &&
++               task.type == SERVER_TASK_TYPE_COMPLETION && slot.can_split() &&
++               task.params.n_cache_reuse == 0 && task.n_tokens() < slot.n_ctx &&
++               (!task.tokens.n_media() || glimmer_media_prefix);
++    }
++
++    bool glimmer_install(server_slot & slot, const glimmer_session::snapshot & s,
++                         int count, const char * source) {
++        const auto & input = slot.task->tokens;
++        if (count <= 0 || count >= slot.task->n_tokens() || (size_t) count > input.text_prefix_size()) return false;
++        // Publish the token list only when both private sequences are usable.
++        server_tokens tokens(llama_tokens(&input[0], &input[0] + count), input.has_mtmd);
++        slot.mem.seq_rm(slot.id, -1, -1);
++        slot.prompt.tokens.clear();
++        slot.prompt.checkpoints.clear();
++        if (!glimmer_prefix_state::load(ctx_tgt, slot.id, s.kv.main) ||
++            !glimmer_prefix_state::load(ctx_dft, slot.id, s.kv.drft) ||
++            !glimmer_at_split(slot, count, source)) {
++            slot.mem.seq_rm(slot.id, -1, -1);
++            return false;
++        }
++        if (!s.spec.empty()) common_speculative_set_state(spec.get(), slot.id, s.spec);
++        slot.prompt.tokens = std::move(tokens);
++        return true;
++    }
++
++    // Run after normal live/SWA reuse so a shorter saved prefix can never
++    // displace a longer usable one. Leave the final token for logits.
++    void glimmer_prepare(server_slot & slot, int & have) {
++        if (!glimmer_session_task(slot)) return;
++        const auto & task = *slot.task;
++        const auto & input = task.tokens;
++        const int end = std::min((int) input.text_prefix_size(), task.n_tokens() - 1);
++        if (end <= have) return;
++        const int approved = glimmer_warm.match(input, end);
++        int64_t available = std::min(llama_n_ctx(ctx_tgt), llama_n_ctx(ctx_dft));
++        for (const auto & other : slots) {
++            if (other.id != slot.id) available -= other.prompt.n_tokens();
++        }
++        if (available <= have + 1) return;
++        const int ceiling = (int) std::min<int64_t>(end, available - 1);
++        const auto start = ggml_time_us();
++        const auto * saved = glimmer_sessions.best(input, have, ceiling);
++        if (saved && ((int) saved->tokens.size() >= approved || approved > ceiling)) {
++            const int count = (int) saved->tokens.size();
++            if (glimmer_install(slot, *saved, count, "session")) {
++                have = count;
++                SLT_INF(slot, "glimmer_session hit tokens=%d ms=%.3f\n", have, (ggml_time_us()-start)/1000.0);
++            } else {
++                glimmer_sessions.discard_front();
++                have = 0;
++                SLT_WRN(slot, "%s", "glimmer_session invalid, recomputing\n");
++            }
++        }
++        if (approved > have && approved <= ceiling) {
++            glimmer_session::snapshot cached;
++            if (glimmer_warm.load(cached)) {
++                if (glimmer_install(slot, cached, approved, "warm")) {
++                    have = approved;
++                    SLT_INF(slot, "glimmer_warm hit tokens=%d ms=%.3f\n", have, (ggml_time_us()-start)/1000.0);
++                } else {
++                    have = 0;
++                    SLT_WRN(slot, "%s", "glimmer_warm invalid, recomputing\n");
++                }
++            }
++            if (have < approved) {
++                slot.glimmer_warm_end = approved;
++                SLT_INF(slot, "glimmer_warm miss tokens=%d\n", approved);
++            }
++        }
++        const int capture = glimmer_session::capture_end(end, task.n_tokens());
++        if (glimmer_sessions.capacity() && capture >= glimmer_session::min_session && capture > have) {
++            slot.glimmer_session_end = capture;
++        }
++    }
++
++    // Called on a completed prefill boundary before any suffix is submitted.
++    void glimmer_capture(server_slot & slot) {
++        if (slot.state != SLOT_STATE_PROCESSING_PROMPT ||
++            (slot.glimmer_warm_end < 0 && slot.glimmer_session_end < 0)) return;
++        const int count = slot.prompt.n_tokens();
++        const bool warm = count == slot.glimmer_warm_end;
++        const bool session = count == slot.glimmer_session_end;
++        if (!warm && !session) return;
++        if (warm) slot.glimmer_warm_end = -1;
++        if (session) slot.glimmer_session_end = -1;
++        if (!glimmer_session_task(slot) || count <= 0 || slot.prompt.tokens.n_media() ||
++            slot.prompt.tokens.get_common_prefix(slot.task->tokens) != (size_t) count ||
++            !glimmer_at_split(slot, count, "save")) return;
++        const auto start = ggml_time_us();
++        const size_t limit = std::max(warm ? glimmer_warm.capacity() : 0, session ? glimmer_sessions.capacity() : 0);
++        const size_t a = llama_state_seq_get_size(ctx_tgt, slot.id);
++        const size_t b = llama_state_seq_get_size(ctx_dft, slot.id);
++        if (!a || !b || a > limit || b > limit - a) {
++            SLT_INF(slot, "glimmer_session skipped tokens=%d bytes=%zu limit=%zu\n", count, a+b, limit);
++            return;
++        }
++        glimmer_session::snapshot s;
++        s.tokens = slot.prompt.tokens.get_text_tokens();
++        s.kv.main.resize(a);
++        s.kv.drft.resize(b);
++        if (llama_state_seq_get_data(ctx_tgt, s.kv.main.data(), a, slot.id) != a ||
++            llama_state_seq_get_data(ctx_dft, s.kv.drft.data(), b, slot.id) != b) return;
++        common_speculative_get_state(spec.get(), slot.id, s.spec);
++        if (warm) {
++            const bool ok = glimmer_warm.save(s);
++            SLT_INF(slot, "glimmer_warm %s tokens=%d bytes=%zu ms=%.3f\n",
++                    ok ? "store" : "skipped", count, s.kv.size(), (ggml_time_us()-start)/1000.0);
++        }
++        if (session && glimmer_sessions.put(std::move(s))) {
++            SLT_INF(slot, "glimmer_session store tokens=%d used=%zu ms=%.3f\n",
++                    count, glimmer_sessions.size(), (ggml_time_us()-start)/1000.0);
++        }
      }
  
      // start the slots that wait for a donor, with the start of the prompt copied from it if possible
@@ -1690,7 +2336,7 @@
          for (auto & slot : slots) {
              slot.n_tokens_split = -1;
          }
-@@ -2106,6 +2307,37 @@
+@@ -2106,6 +2487,37 @@
              server_slot & donor = *get_slot_by_id(slot.id_slot_donor);
  
              const bool same_task = donor.is_processing() && donor.task->id == slot.id_task_donor;
@@ -1728,7 +2374,7 @@
              const bool is_pending = same_task &&
                  (donor.state == SLOT_STATE_WAIT_OTHER || donor.state == SLOT_STATE_STARTED || donor.state == SLOT_STATE_PROCESSING_PROMPT);
  
-@@ -3069,6 +3301,21 @@
+@@ -3069,6 +3481,21 @@
          return true;
      }
  
@@ -1750,7 +2396,7 @@
      // n_tokens_cur: the number of tokens added to the batch for the current slot
      void create_checkpoint(server_slot & slot, const int64_t n_tokens_cur, llama_pos pos_min, llama_pos pos_max) {
          const int id_task = slot.task->id;
-@@ -3400,6 +3647,10 @@
+@@ -3400,6 +3827,10 @@
  
                      const int id_task = task.id;
  
@@ -1761,7 +2407,18 @@
                      const auto plan = slot_sched.select(get_slot_infos(), task, get_task_lora(task), prompt_cache.get());
  
                      server_slot * slot = plan.id_slot == -1 ? nullptr : get_slot_by_id(plan.id_slot);
-@@ -4165,6 +4416,67 @@
+@@ -3440,6 +3871,10 @@
+                     }
+ 
+                     const auto donor = find_donor(*slot, task);
++                    if (glimmer_slot_trace) {
++                        SLT_INF(*slot, "glimmer_assign request=%d requested=%d selected=%d input=%d donor=%d shared=%d\n",
++                                task.id, task.id_slot, slot->id, task.n_tokens(), donor.id_slot, donor.n_tokens);
++                    }
+ 
+                     if (task.is_parent()) {
+                         if (!launch_slots_with_parent_task(*slot, child_slots, std::move(task))) {
+@@ -4165,7 +4600,77 @@
          });
      }
  
@@ -1827,9 +2484,19 @@
 +    }
 +
      void pre_decode() {
++        if (glimmer_sessions.capacity() || glimmer_warm.capacity()) {
++            for (auto & slot : slots) {
++                try {
++                    glimmer_capture(slot);
++                } catch (const std::exception & e) {
++                    SLT_WRN(slot, "glimmer_session skip capture: %s\n", e.what());
++                }
++            }
++        }
          start_waiting_slots();
          // the recomputed tokens of a paused request are decoded by now, it goes on where it was
-@@ -4254,6 +4566,28 @@
+         iterate(slots, [&](server_slot & slot) {
+@@ -4254,6 +4759,28 @@
  
          // start populating the batch for this iteration
          batch.clear();
@@ -1858,7 +2525,7 @@
  
          // track if given slot can be batched with slots already in the batch
          auto & slot_batched = batch.slot_batched;
-@@ -4285,7 +4619,9 @@
+@@ -4285,7 +4812,9 @@
              // env SPEC_TREE_TOTAL: nodes of all trees of a batch. Above 32 the kernels read the weights twice (RTX 3090: 45 instead of 20 ms)
              static const int32_t n_total = [] { const char * e = getenv("SPEC_TREE_TOTAL"); return e ? atoi(e) : 32; }();
              const int32_t n_max = std::min<int32_t>(std::min(64, std::max(n_total, 8*n_gen)), llama_n_ubatch(ctx_tgt));
@@ -1869,7 +2536,7 @@
              // a batch with trees must not fail for lack of cells: it cannot be retried in smaller parts
              const int64_t n_need = (int64_t) n_gen*n_res + (others ? llama_n_batch(ctx_tgt) : 0) + 256;
              return n_res >= 8 && (int64_t) llama_n_ctx(ctx_tgt) - n_used >= n_need ? n_res : 0;
-@@ -4293,6 +4629,9 @@
+@@ -4293,6 +4822,9 @@
  
          // determine which slots are generating and drafting
          iterate(slots, [&](server_slot & slot) {
@@ -1879,7 +2546,7 @@
              if (slot.state != SLOT_STATE_GENERATING || slot.task->type == SERVER_TASK_TYPE_TTS || slot.task->type == SERVER_TASK_TYPE_REALTIME) {
                  return;
              }
-@@ -4347,10 +4686,14 @@
+@@ -4347,10 +4879,14 @@
  
                          // a tree has one batch entry per node and is committed by cell, which needs a KV cache for itself
                          // several slots share one unified cache and one batch of at most 64 rows, the size the fast kernels take
@@ -1895,7 +2562,7 @@
  
                          const auto & ent = slot.spec_entropy;
                          const size_t n_ent = std::min<size_t>(ent.size(), 8);
-@@ -4458,6 +4801,9 @@
+@@ -4458,6 +4994,9 @@
              bool add_ok = true; // false means the batch is full, skip remaining slots
  
              iterate(slots, [&](server_slot & slot) {
@@ -1905,7 +2572,7 @@
                  if (!add_ok || batch.size() >= n_batch) {
                      return; // batch is full, skip remaining slots
                  }
-@@ -4507,6 +4853,15 @@
+@@ -4507,6 +5046,15 @@
                  // this slot still has a prompt to be processed
                  if (slot.state == SLOT_STATE_PROCESSING_PROMPT || slot.state == SLOT_STATE_STARTED) {
                      const auto & input_tokens = slot.task->tokens;
@@ -1921,7 +2588,7 @@
  
                      // used to determine the number of tokens added to the batch for the current slot
                      const auto n_tokens_prev = batch.size();
-@@ -4688,6 +5043,10 @@
+@@ -4688,6 +5236,10 @@
                                  n_past = 0;
                              }
  
@@ -1932,17 +2599,18 @@
                              llama_pos pos_next = slot.prompt.tokens.pos_next(n_past);
  
                              // number of cached tokens shared with the new prompt, before any checkpoint is restored
-@@ -4698,7 +5057,8 @@
+@@ -4698,7 +5250,9 @@
  
                              if (n_past > 0 && n_past <= slot.prompt.n_tokens()) {
                                  const auto pos_min = llama_memory_seq_pos_min(llama_get_memory(ctx_tgt), slot.id);
 -                                if (pos_min == -1) {
-+                                const bool check_swa = early_swa || slot.glimmer_import > 0;
++                                const bool check_swa = early_swa || slot.glimmer_import > 0 ||
++                                    (glimmer_session_task(slot) && !slot.prompt.tokens.n_media() && !input_tokens.n_media());
 +                                if (pos_min == -1 && !check_swa) {
                                      SLT_ERR(slot, "n_past = %d, slot.prompt.tokens.size() = %d, seq_id = %d, pos_min = %d\n", n_past, (int) slot.prompt.tokens.size(), slot.id, pos_min);
                                      GGML_ABORT("pos_min == -1, but n_past > 0 - should not happen: https://github.com/ggml-org/llama.cpp/pull/13833#discussion_r2116181237");
                                  }
-@@ -4746,19 +5106,31 @@
+@@ -4746,19 +5300,31 @@
                                      SLT_WRN(slot, "%s\n", st1.str().c_str());
                                  }
  
@@ -1980,7 +2648,7 @@
                                          reuse = {};
                                      } else {
                                          // restore the draft's speculative state
-@@ -4775,6 +5147,10 @@
+@@ -4775,6 +5341,10 @@
  
                                  pos_next = reuse.pos_next;
                                  n_past   = reuse.n_past;
@@ -1991,7 +2659,22 @@
                              }
  
                              {
-@@ -4800,6 +5176,11 @@
+@@ -4791,6 +5361,14 @@
+                             }
+                         }
+ 
++                        try {
++                            glimmer_prepare(slot, n_past);
++                        } catch (const std::exception & e) {
++                            SLT_WRN(slot, "glimmer_session restore failed: %s\n", e.what());
++                            slot.prompt_clear();
++                            n_past = 0;
++                        }
++
+                         // [TAG_PROMPT_LOGITS]
+                         if (n_past == slot.task->n_tokens() && n_past > 0) {
+                             SLT_WRN(slot, "need to evaluate at least 1 token for each active slot (n_past = %d, task.n_tokens() = %d)\n", n_past, slot.task->n_tokens());
+@@ -4800,6 +5378,11 @@
  
                          slot.stats.n_prompt_cached    = n_past;
                          slot.stats.n_prompt_processed = 0;
@@ -2003,7 +2686,7 @@
  
                          metrics.add_prompt_cached(n_past);
  
-@@ -4873,7 +5254,12 @@
+@@ -4873,7 +5456,12 @@
                          alora_disabled_id = enabled_loras[0];
                      }
  
@@ -2017,7 +2700,7 @@
  
                      // make checkpoints only for completion tasks
                      do_checkpoint = do_checkpoint && slot.task->type == SERVER_TASK_TYPE_COMPLETION;
-@@ -4917,7 +5303,7 @@
+@@ -4917,7 +5505,7 @@
                          size_t n_tokens_out = 0;
                          int32_t res = 0;
                          queue_tasks.yield_to_queue([&]() {
@@ -2026,7 +2709,18 @@
                          });
  
                          if (res != 0) {
-@@ -4989,7 +5375,7 @@
+@@ -4960,7 +5548,9 @@
+                         }
+ 
+                         // a waiting slot copies the state from here in the next iteration
+-                        if (slot.prompt.n_tokens() == slot.n_tokens_split) {
++                        if (slot.prompt.n_tokens() == slot.n_tokens_split ||
++                            slot.prompt.n_tokens() == slot.glimmer_warm_end ||
++                            slot.prompt.n_tokens() == slot.glimmer_session_end) {
+                             break;
+                         }
+ 
+@@ -4989,7 +5579,7 @@
                          slot.prompt.tokens.push_back(cur_tok);
  
                          // break at the last user message, or at user messages at least min step past the last checkpoint
@@ -2035,7 +2729,16 @@
                              const auto pos = slot.prompt.n_tokens();
                              const auto & checkpoints = slot.prompt.checkpoints;
  
-@@ -5029,6 +5415,12 @@
+@@ -5024,11 +5614,21 @@
+                     const auto n_tokens_cur = batch.size() - n_tokens_prev;
+ 
+                     const auto n_tokens_start = slot.prompt.n_tokens() - n_tokens_cur;
++                    if (glimmer_slot_trace) {
++                        SLT_INF(slot, "glimmer_chunk request=%d start=%d rows=%d batch_rows=%d\n",
++                                slot.task->id, (int) n_tokens_start, (int) n_tokens_cur, (int) batch.size());
++                    }
+ 
+                     const bool near_prompt_end = slot.task->n_tokens() < slot.prompt.n_tokens() + n_ubatch;
  
                      const bool is_user_start = spans.is_user_start(n_tokens_start);
                      const bool is_last_user_message = n_tokens_start == last_user_pos;
@@ -2048,7 +2751,7 @@
  
                      // entire prompt has been processed
                      if (slot.prompt.n_tokens() == slot.task->n_tokens()) {
-@@ -5049,9 +5441,20 @@
+@@ -5049,9 +5649,20 @@
  
                          slot.init_sampler();
                      } else {
@@ -2072,7 +2775,7 @@
                              do_checkpoint = false;
                          }
                      }
-@@ -5071,7 +5474,7 @@
+@@ -5071,7 +5682,7 @@
                      // no need to create checkpoints that are too close together, unless it's the last user message
                      do_checkpoint = do_checkpoint && (
                              slot.prompt.checkpoints.empty() ||
@@ -2081,7 +2784,7 @@
                              n_tokens_start > slot.prompt.checkpoints.back()->n_tokens + params_base.checkpoint_min_step);
                      SLT_DBG(slot, "main/do_checkpoint = %s, pos_min = %d, pos_max = %d\n", do_checkpoint ? "yes" : "no", pos_min, pos_max);
  
-@@ -5415,7 +5818,10 @@
+@@ -5415,7 +6026,10 @@
          iterate(slots, [&](server_slot & slot) {
              // optionally send prompt processing progress
              if (slot.state == SLOT_STATE_PROCESSING_PROMPT || slot.state == SLOT_STATE_DONE_PROMPT) {
@@ -2093,7 +2796,7 @@
                      send_partial_response(slot, {}, true);
                  }
              }
-@@ -5559,6 +5965,33 @@
+@@ -5559,6 +6173,33 @@
                  if (!spec_tree.empty()) {
                      std::vector<int32_t> path;
                      accepted = common_sampler_sample_and_accept_tree(slot.smpl.get(), slot.ctx_tgt, spec_i_batch[0], spec_tree, path, &slot.spec_entropy);
@@ -2176,7 +2879,7 @@
      server_slot_donor ret;
  
      int32_t n_done_best = 0;
-@@ -1121,10 +1147,16 @@
+@@ -1121,10 +1147,20 @@
          }
  
          // what the slot has now, and what it has once its prompt is processed
@@ -2186,6 +2889,10 @@
  
 -        if (donor_exact) {
 +        if (live_only) {
++            // Cap both sides even if media IDs happen to match. A live
++            // donor that has already processed an image cannot rewind.
++            n_cur = std::min(n_cur, (int32_t) std::min(slot.task->tokens.text_prefix_size(),
++                                                       task.tokens.text_prefix_size()));
 +            const int32_t warm = slot.n_task_done < 0 ? slot.prompt->tokens.get_common_prefix(slot.task->tokens) : 0;
 +            n_cur = glimmer_prefix::split(n_cur, slot.task->n_tokens(), task.n_tokens(), slot.n_task_done, warm);
 +            if (n_cur == 0) {

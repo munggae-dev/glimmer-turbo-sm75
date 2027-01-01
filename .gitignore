@@ -18,3 +18,7 @@
 __pycache__/
 .env*
 /.ruff_cache/
+# Private warm-start state
+prefix.id
+prefix.kv
+.prefix.kv.*

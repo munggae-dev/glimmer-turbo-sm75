@@ -82,7 +82,7 @@ def prefix_pair():
 
 def turn(slot, case, barrier):
     payload = dict(model=MODEL, id_slot=slot, messages=case["messages"], cache_prompt=case["cache_prompt"],
-                   max_tokens=256, temperature=0, seed=42, reasoning_effort="low", stream=True,
+                   max_tokens=case.get("max_tokens", 256), temperature=0, seed=42, reasoning_effort="low", stream=True,
                    stream_options=dict(include_usage=True))
 
     def read(response):
@@ -108,7 +108,8 @@ def turn(slot, case, barrier):
         else:
             raise RuntimeError("truncated SSE")
         answer = "".join(parts).strip()
-        require(timings and visible is not None and first is not None, "missing timings or answer")
+        require(timings and first is not None and (visible is not None or finish == "length"),
+                ("missing timings or answer", finish))
         return dict(slot=slot, item=case["item"], correct=answer == case["answer"] and finish == "stop",
                     answer=answer[:96], finish=finish, ttft_s=first, visible_s=visible, seconds=CLOCK()-start,
                     timings={k: timings.get(k, 0) for k in ("prompt_n", "cache_n", "prompt_ms", "predicted_n",
@@ -197,7 +198,10 @@ def main():
     parser.add_argument("--text-only", action="store_true", help="Only run the matched prefix check")
     parser.add_argument("--no-copy", action="store_true", help="Control run with prefix copying disabled")
     parser.add_argument("--extended", action="store_true", help="Include multi-image, follow-up and cancellation")
+    parser.add_argument("--media-prefix", action="store_true", help="Expect text reuse before the first image")
     args = parser.parse_args()
+    if args.media_prefix and (args.no_copy or args.text_only):
+        parser.error("--media-prefix needs a prefix-enabled vision server")
     props = http("/props")
     require(props["total_slots"] == 2 and props["model_alias"] == MODEL, "expected two Glimmer slots")
     require(props["default_generation_settings"]["n_ctx"] >= 16384, "use at least CTX=16384")
@@ -219,7 +223,11 @@ def main():
         shared = f"Round {i}. Read the attached card. Ignore this filler: " + " log" * 512
         images = [image(name, preamble=shared) for name in names]
         rows = pair(f"cards-{i}", images)
-        require(all(r["timings"]["cache_n"] < 512 for r in rows), "possible image prefix copy")
+        hits = sorted(r["timings"]["cache_n"] for r in rows)
+        if args.media_prefix:
+            require(hits[0] < 512 and 512 <= hits[1] < 896, ("unexpected media prefix", hits))
+        else:
+            require(hits[1] < 512, "possible image prefix copy")
     pair("swapped", [plain("ECHO-2527"), image("receipt")])
     uncached = pair("no-cache", [image("slogan", cache=False), image("client", cache=False)])
     require(all(r["timings"]["cache_n"] == 0 for r in uncached), "cache_prompt=false reused KV")

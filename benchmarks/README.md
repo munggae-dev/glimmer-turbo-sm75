@@ -2,6 +2,8 @@
 
 [Watch long-form text arrive at 1×](demo/README.md) in [English](demo/story-en.gif) or [Korean](demo/story-ko.gif). The page also covers the earlier Python example and a three-prompt fixed-length test. All use one slot, DFlash2 and no prompt reuse.
 
+**v0.7.0 development** · [Session reuse, two-slot long images and assignment diagnostics](sessions/README.md)
+
 **v0.6.3** · [Stock, v0.5.0 and v0.6.3 on 226 tasks, concurrent latency and image reuse](experiments/comparison.md) · [Scheduling, split prefill, CUDA graphs and adaptive verification](experiments/README.md)
 
 **v0.6.0** · [Two-slot vision, text timing and reproducibility](vision/README.md)

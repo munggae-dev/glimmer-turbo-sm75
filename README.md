@@ -1,12 +1,14 @@
 # glimmer-turbo-sm75
 
-[한국어](README.ko.md) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md)
+[한국어](README.ko.md) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md) · [v0.7.0 roadmap](docs/roadmap.md)
 
 [![Stock Glimmer and Turbo v0.5.0 write a story about a lighthouse on the Moon in real time.](benchmarks/demo/story-en.gif)](benchmarks/demo/story-en.md)
 
 **Same prompt, two original stories at 1× speed.** Stock Glimmer wrote 571 words in **26.31 s** and Turbo v0.5.0 wrote 750 words in **12.88 s**. Both clocks start at submission and include the wait for the first text. Each engine ran once on one TITAN RTX with DFlash2 and no prompt reuse. [Read both stories](benchmarks/demo/story-en.md) · [Timings and setup](benchmarks/demo/README.md)
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
+
+**v0.7.0 in development · Long contexts and sessions.** Warm start, a bounded in-memory session cache, on-device KV copies and reuse of text before images are opt-in. [Setup and tests](docs/sessions.md) · [Scope](docs/roadmap.md)
 
 **v0.6.3 · Protect long chats and tune concurrent requests.** The new controls are opt-in. See the [option guide](docs/experiments.md) for launch commands, conflicts, logs and rollback. [Stock Glimmer vs v0.5.0 vs v0.6.3](benchmarks/experiments/comparison.md) · [Individual experiments](benchmarks/experiments/README.md)
 
@@ -139,7 +141,7 @@ Build in a fresh directory. Reuse existing weights with `MODELS=/absolute/path/t
 
 ### Concurrent requests
 
-Start with `SLOTS=3 CTX=262144 ./run.sh` and run `python3 tests/parallel.py --slots 3` in another terminal. All three histories, their replies and the verification batches share the 256K pool. Concurrency can change the output. Vision supports one or two slots with `CACHE_RAM=0`. Stock requires one slot.
+Start with `SLOTS=3 CTX=262144 ./run.sh` and run `python3 tests/parallel.py --slots 3` in another terminal. All three histories, their replies and the verification batches share the 256K pool. Concurrency can change the output. Vision supports one or two slots with `CACHE_RAM=0`. We will work on three or four vision slots only [on request](docs/roadmap.md#request-only-todo). Stock requires one slot.
 
 On a text-only server, add `CACHE_RAM=2048` to allow saved prompts in host memory. The default is zero. The same-slot edit checkpoints work independently. Slots share the server and provide no access control. Use trusted clients only.
 
@@ -165,6 +167,12 @@ VISION=1 SLOTS=2 CTX=262144 CACHE_RAM=0 GLIMMER_SLOT_PROTECT=1 GLIMMER_BYIELD=1 
 |---|---|---|
 | SLOTS | 1 | 1–4 text slots or 1–2 vision slots. Multiple slots use unified KV unless repeatability mode is on |
 | VISION | 0 | Set to 1 to load the matching projector. Requires `CACHE_RAM=0` |
+| GLIMMER_WARM_DIR | unset | Private absolute directory for a single approved static prefix across restarts. [Registration](docs/sessions.md) |
+| GLIMMER_WARM_MIB | 256 | Warm snapshot file limit in MiB (1–2048). Requires a directory to enable persistence |
+| GLIMMER_SESSION_MIB | 0 | In-process budget for long prompt snapshots, 0–8192 MiB |
+| GLIMMER_DEVICE_COPY | 0 | Try copying KV directly into a peer's private GPU cells. Fall back through host memory |
+| GLIMMER_MEDIA_PREFIX | 0 | Allow matching text before the first image in either request on a two-slot vision server |
+| GLIMMER_SLOT_TRACE | 0 | Log requested and selected slots and prefill boundaries |
 | GLIMMER_SLOT_PROTECT | 0 | Redirect a small unrelated request to a spare idle slot. Explicit `id_slot` wins |
 | GLIMMER_BYIELD | 0 | Give one short text job a turn during a long prefill. The long job can finish later |
 | GLIMMER_REPRO | 0 | Repeatability tests. Partitions KV across multiple slots and disables prompt reuse. Incompatible with adaptive verification and host caches |
@@ -204,9 +212,10 @@ python3 tests/check_results.py
 python3 tests/check_long_results.py
 python3 tests/check_parallel.py
 python3 tests/check_prefix.py
+python3 tests/check_sessions.py
 ```
 
-`tests/check_profiles.py` checks launcher options without a GPU. The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test covers expanded tiles, interleaved per-sequence block lists, partially filled row groups and empty lists. The last four commands check the published tables without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
+`tests/check_profiles.py` checks launcher options without a GPU. The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test covers expanded tiles, interleaved per-sequence block lists, partially filled row groups and empty lists. The last five commands check the published tables without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
 
 ## Credits and license
 

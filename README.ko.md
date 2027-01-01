@@ -1,12 +1,14 @@
 # glimmer-turbo-sm75
 
-[English](README.md) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md)
+[English](README.md) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md) · [v0.7.0 개발 계획](docs/roadmap.ko.md)
 
 [![달의 등대지기를 소재로 기본 Glimmer와 Turbo v0.5.0이 단편소설을 쓰는 모습. 요청한 순간부터 실제 속도로 재생합니다.](benchmarks/demo/story-ko.gif)](benchmarks/demo/story-ko.md)
 
 **같은 질문에 두 실행기가 쓴 단편소설을 원속도로 재생합니다.** 기본 Glimmer는 822자를 **23.92초**에, Turbo v0.5.0은 862자를 **11.80초**에 썼습니다. 두 시간 모두 첫 글자를 기다린 시간을 포함합니다. TITAN RTX 한 장에서 DFlash2를 켜고 입력 재사용을 끈 상태로 각각 한 번 측정했습니다. [두 소설 전문](benchmarks/demo/story-ko.md) · [측정 방법](benchmarks/demo/README.md)
 
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
+
+**v0.7.0 개발 중 · 장문과 세션 관리.** 고정 시스템 지침을 위한 Warm Start, 메모리 한도가 있는 세션 캐시, GPU 내부 KV 복사와 첫 이미지 앞 텍스트 재사용을 추가했습니다. 새 기능은 기본적으로 꺼져 있습니다. [설정과 검증](docs/sessions.ko.md) · [개발 범위](docs/roadmap.ko.md)
 
 **v0.6.3 · 긴 대화 보호와 동시 요청 처리 개선.** 새 기능은 기본적으로 꺼져 있습니다. [한국어 옵션 가이드](docs/experiments.ko.md)에서 용도별 명령, 설정 충돌, 확인 로그와 원복 방법을 확인하세요. [기본 Glimmer·v0.5.0·v0.6.3 실측 비교](benchmarks/experiments/comparison.md) · [기능별 실험](benchmarks/experiments/README.md)
 
@@ -137,7 +139,7 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18280/v1/chat/completions'
 
 ### 동시 요청
 
-같은 컴퓨터에서 각각 다른 대화 세 개를 처리하려면 `SLOTS=3 CTX=262144 ./run.sh`로 서버를 시작하고 다른 터미널에서 `python3 tests/parallel.py --slots 3`을 실행하세요. 세 대화의 이력과 생성 토큰, 트리 검증 공간을 합쳐 256K 안에 들어가야 합니다. 슬롯마다 256K가 할당되지는 않습니다. 동시에 처리하는 입력 구성에 따라 생성 결과가 바뀔 수 있습니다. 비전은 1~2슬롯에서 `CACHE_RAM=0`으로 실행합니다. stock은 1슬롯만 허용합니다.
+같은 컴퓨터에서 각각 다른 대화 세 개를 처리하려면 `SLOTS=3 CTX=262144 ./run.sh`로 서버를 시작하고 다른 터미널에서 `python3 tests/parallel.py --slots 3`을 실행하세요. 세 대화의 이력과 생성 토큰, 트리 검증 공간을 합쳐 256K 안에 들어가야 합니다. 슬롯마다 256K가 할당되지는 않습니다. 동시에 처리하는 입력 구성에 따라 생성 결과가 바뀔 수 있습니다. 비전은 1~2슬롯에서 `CACHE_RAM=0`으로 실행합니다. 비전 3~4슬롯은 [별도 요청](docs/roadmap.ko.md#별도-요청-시에만-진행할-todo)이 있을 때만 개발을 진행합니다. stock은 1슬롯만 허용합니다.
 
 텍스트 전용 서버에서 대화를 자주 전환한다면 `CACHE_RAM=2048`을 추가해 호스트 메모리에 프롬프트를 저장할 수 있습니다. 기본값은 0입니다. 같은 슬롯 안의 문서 수정용 체크포인트는 별도로 동작합니다. 슬롯은 접근 권한을 분리하지 않으므로 신뢰하는 클라이언트만 사용하세요.
 
@@ -163,6 +165,12 @@ VISION=1 SLOTS=2 CTX=262144 CACHE_RAM=0 GLIMMER_SLOT_PROTECT=1 GLIMMER_BYIELD=1 
 |---|---|---|
 | SLOTS | 1 | 텍스트 1~4개, 비전 1~2개. 재현성 모드를 제외하고 2개부터 통합 KV 사용 |
 | VISION | 0 | 일치하는 프로젝터를 로드하려면 1. `CACHE_RAM=0` 필요 |
+| GLIMMER_WARM_DIR | 미지정 | 관리자 승인 접두부 한 개의 재시작용 KV를 저장하는 비공개 절대 경로. [등록 방법](docs/sessions.ko.md) |
+| GLIMMER_WARM_MIB | 256 | Warm Start 파일의 크기 제한(1~2048MiB). 경로를 지정해야 활성화 |
+| GLIMMER_SESSION_MIB | 0 | 긴 대화의 전체 KV 스냅샷을 프로세스 메모리에 보관하는 한도(0~8192MiB) |
+| GLIMMER_DEVICE_COPY | 0 | 슬롯별 독립 KV 영역에 GPU 내부 복사 시도. 실패 시 호스트 경유 |
+| GLIMMER_MEDIA_PREFIX | 0 | 비전 2슬롯에서 두 요청의 첫 이미지 직전까지 공통 텍스트 재사용 허용 |
+| GLIMMER_SLOT_TRACE | 0 | 요청한 슬롯, 배정된 슬롯과 입력 배치 경계 기록 |
 | GLIMMER_SLOT_PROTECT | 0 | 짧은 별도 요청을 다른 유휴 슬롯으로 자동 배정. `id_slot`을 지정하면 해당 슬롯을 사용 |
 | GLIMMER_BYIELD | 0 | 긴 입력이 짧은 텍스트 요청에 한 번 양보. 긴 요청 완료가 늦어질 수 있음 |
 | GLIMMER_REPRO | 0 | 재현성 시험용. 다중 슬롯 KV 균등 분할, 프롬프트 재사용 해제. 동적 트리와 호스트 캐시 사용 불가 |
@@ -202,9 +210,10 @@ python3 tests/check_results.py
 python3 tests/check_long_results.py
 python3 tests/check_parallel.py
 python3 tests/check_prefix.py
+python3 tests/check_sessions.py
 ```
 
-첫 명령은 GPU 없이 실행 옵션과 충돌 조건을 검사합니다. `tests/smoke.py`는 기본 서버를 띄워 연속 대화와 캐시 재사용, 새 입력 처리, GPU 배치, 압축 가중치, 트리 분기를 확인한 뒤 종료합니다. KV 시험은 타일 경로와 대화별 블록 목록, 마지막 일부 행과 빈 목록을 검사합니다. 마지막 네 명령은 GPU 없이 공개 표를 재검산합니다. [벤치마크 실행법](benchmarks/README.md)도 참고하세요.
+첫 명령은 GPU 없이 실행 옵션과 충돌 조건을 검사합니다. `tests/smoke.py`는 기본 서버를 띄워 연속 대화와 캐시 재사용, 새 입력 처리, GPU 배치, 압축 가중치, 트리 분기를 확인한 뒤 종료합니다. KV 시험은 타일 경로와 대화별 블록 목록, 마지막 일부 행과 빈 목록을 검사합니다. 마지막 다섯 명령은 GPU 없이 공개 표를 재검산합니다. [벤치마크 실행법](benchmarks/README.md)도 참고하세요.
 
 ## 출처와 라이선스
 
