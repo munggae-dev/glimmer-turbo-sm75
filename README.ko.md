@@ -8,7 +8,7 @@
 
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 
-**v0.6.1~v0.6.3 개발판** · [새 옵션과 검증 방법](docs/experiments.ko.md)에서 대화 보호, 재현성 모드, 짧은 요청 우선 처리, 입력 타일 분할, CUDA 그래프 재사용, 동적 DFlash2 검증 방법을 확인하세요. 모두 선택 기능입니다. 아래 설치 예시는 v0.6.0 태그 기준이며 새 기능을 쓰려면 이 작업본을 새 디렉터리에서 빌드하세요.
+**v0.6.3 · 긴 대화 보호와 동시 요청 처리 개선**. v0.6.1부터 v0.6.3까지의 변경을 모은 시험판입니다. 긴 대화 보호, 짧은 요청 우선 처리, 재현성 모드, 입력 타일 분할, CUDA 그래프 재사용과 동적 DFlash2 검증은 모두 선택 기능입니다. [한글 옵션 안내](docs/experiments.ko.md) · [TITAN RTX 측정 결과](benchmarks/experiments/README.md)
 
 **v0.6.0 · 두 슬롯에서 이미지와 텍스트를 함께 처리합니다.** `VISION=1 ./install.sh`로 설치한 뒤 `VISION=1 SLOTS=2 CTX=262144 ./run.sh`로 시작하세요. 비전을 켜도 텍스트 요청끼리는 공통 입력을 재사용할 수 있습니다. [실행 방법](docs/vision.md) · [TITAN RTX 측정 결과와 한계](benchmarks/vision/README.md)
 
@@ -63,7 +63,7 @@ Ubuntu 26.04, Ryzen 5 5600, RAM 32 GB, NVIDIA 드라이버 580.196.07, CUDA Tool
 먼저 [Meta 모델 카드와 사용 조건](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF)을 확인하세요. 설치기는 고정 버전의 소스를 받아 빌드한 뒤 본체 15.69 GB와 초안 1.88 GB를 내려받아 SHA-256을 확인합니다. 여유 공간은 22 GB 이상을 권장합니다. 루트 권한과 Ollama 설치는 필요 없습니다.
 
 ```bash
-git clone --branch v0.6.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --branch v0.6.3 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh
 ./run.sh
@@ -86,7 +86,7 @@ v0.5.0에는 [Joemxes 님의 PR #4](https://github.com/munggae-dev/glimmer-turbo
 Git Bash에서:
 
 ```bash
-git clone --config core.autocrlf=false --branch v0.6.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --config core.autocrlf=false --branch v0.6.3 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh --prepare-only
 # 필요할 경우 models/의 고정 버전 GGUF 모델 두 개를 다운로드하거나 검증

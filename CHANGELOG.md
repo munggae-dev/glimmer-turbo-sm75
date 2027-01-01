@@ -1,14 +1,16 @@
 # Changelog
 
-## v0.6.3 · Local development
+## v0.6.3 · 2027-01-01 · Experimental
+
+This release includes the v0.6.1 and v0.6.2 development milestones. All new controls are opt-in. [Measurements and limitations](benchmarks/experiments/README.md)
 
 - Add an optional per-request [DFlash2 tree budget](docs/experiments.md) that compares 8- and 16-node verification costs for greedy text. Keep separate solo and shared estimates. The default is unchanged.
 
-## v0.6.2 · Local development
+### v0.6.2 · Included in v0.6.3
 
 - Add [opt-in split prefill and CUDA graph buckets](docs/experiments.md) for SM75. Test packed projections at partial tile boundaries.
 
-## v0.6.1 · Local development
+### v0.6.1 · Included in v0.6.3
 
 - Add [opt-in scheduling controls](docs/experiments.md) for long-history protection, short prompt latency and repeatability.
 

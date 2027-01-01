@@ -6,7 +6,7 @@ A single Glimmer model, its DFlash2 drafter and a vision projector serve both sl
 
 ## Run locally
 
-Use the v0.6.0 sources in a fresh directory with the [Linux build dependencies](../README.md#linux). The launcher binds to loopback. The two requests share a context pool, including their histories, output and speculative verification space.
+Use the v0.6.3 sources in a fresh directory with the [Linux build dependencies](../README.md#linux). The launcher binds to loopback. The two requests share a context pool, including their histories, output and speculative verification space.
 
 ```bash
 VISION=1 ./install.sh

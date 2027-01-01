@@ -8,7 +8,7 @@
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 
-**v0.6.1–v0.6.3 development** · [Optional controls and test commands](docs/experiments.md) for protecting long chats, reproducibility, prefill scheduling, CUDA graph reuse, split tiles and adaptive DFlash2 verification. Build the current checkout in a fresh directory for these experiments. The tagged installation examples below use v0.6.0.
+**v0.6.3 · Protect long chats and tune concurrent requests.** This experimental release includes the v0.6.1–v0.6.3 changes. Slot protection, short-request priority, repeatability, split prefill, CUDA graph reuse and adaptive DFlash2 verification are opt-in. [Controls and examples](docs/experiments.md) · [TITAN RTX measurements](benchmarks/experiments/README.md)
 
 **v0.6.0 · Two concurrent vision slots on Turing.** Build with `VISION=1 ./install.sh`, then run `VISION=1 SLOTS=2 CTX=262144 ./run.sh`. Text-only requests can still share a prompt prefix while the image projector is loaded. [Setup](docs/vision.md) · [TITAN RTX results and limits](benchmarks/vision/README.md)
 
@@ -63,7 +63,7 @@ Tested on Ubuntu 26.04, Ryzen 5 5600, 32 GB RAM, driver 580.196.07, CUDA Toolkit
 Review [Meta's model card, license and usage policy](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) before downloading. The installer fetches pinned source revisions, builds the server and tests, then downloads and verifies the 15.69 GB target and 1.88 GB draft model. Allow at least 22 GB of free storage. No root privileges or Ollama installation are required.
 
 ```bash
-git clone --branch v0.6.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --branch v0.6.3 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh
 ./run.sh
@@ -88,7 +88,7 @@ Requirements: Git Bash (or a Bash environment providing Git, curl and GNU coreut
 From Git Bash:
 
 ```bash
-git clone --config core.autocrlf=false --branch v0.6.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --config core.autocrlf=false --branch v0.6.3 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh --prepare-only
 # Download or verify the two pinned GGUF files in models/ if needed:
