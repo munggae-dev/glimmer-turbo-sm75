@@ -2,7 +2,7 @@
 
 ## v0.6.3 · 2027-01-01 · Experimental
 
-This release includes the v0.6.1 and v0.6.2 development milestones. All new controls are opt-in. [Measurements and limitations](benchmarks/experiments/README.md)
+This release includes the v0.6.1 and v0.6.2 development milestones. All new controls are opt-in. [Option guide](docs/experiments.md) · [한국어 안내](docs/experiments.ko.md) · [Development measurements](benchmarks/experiments/README.md) · [Follow-up comparison](benchmarks/experiments/comparison.md)
 
 - Add an optional per-request [DFlash2 tree budget](docs/experiments.md) that compares 8- and 16-node verification costs for greedy text. Keep separate solo and shared estimates. The default is unchanged.
 

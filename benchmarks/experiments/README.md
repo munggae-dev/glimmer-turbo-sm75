@@ -1,6 +1,6 @@
 # v0.6.3 experiments on one TITAN RTX
 
-Linux, TITAN RTX 24 GiB, Muse Glimmer 1.5 INT4, DFlash2, two slots and a total context allocation of 262,144 tokens. All controls are optional. See the [English guide](../../docs/experiments.md), [한국어 안내](../../docs/experiments.ko.md) and [per-request timing data](requests.csv). These small synthetic runs did not fill the context pool or cover the full 226-task suite.
+Linux, TITAN RTX 24 GiB, Muse Glimmer 1.5 INT4, DFlash2, two slots and a total context allocation of 262,144 tokens. All controls are optional. See the [English guide](../../docs/experiments.md), [한국어 안내](../../docs/experiments.ko.md) and [per-request timing data](requests.csv). The development experiments below used small synthetic workloads. A [separate follow-up](comparison.md) covers 226 tasks, two-slot timing, the combined options and repeated images. Neither run filled the full context pool.
 
 ## Scheduling
 

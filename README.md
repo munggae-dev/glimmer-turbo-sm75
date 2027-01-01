@@ -8,7 +8,9 @@
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 
-**v0.6.3 · Protect long chats and tune concurrent requests.** This experimental release includes the v0.6.1–v0.6.3 changes. Slot protection, short-request priority, repeatability, split prefill, CUDA graph reuse and adaptive DFlash2 verification are opt-in. [Controls and examples](docs/experiments.md) · [TITAN RTX measurements](benchmarks/experiments/README.md)
+**v0.6.3 · Protect long chats and tune concurrent requests.** The new controls are opt-in. See the [option guide](docs/experiments.md) for launch commands, conflicts, logs and rollback. [Stock Glimmer vs v0.5.0 vs v0.6.3](benchmarks/experiments/comparison.md) · [Individual experiments](benchmarks/experiments/README.md)
+
+Try `GLIMMER_SLOT_PROTECT=1` if returning to a long conversation is slow, or `GLIMMER_BYIELD=1` if short questions wait behind a long prompt. Two-slot vision works with both off.
 
 **v0.6.0 · Two concurrent vision slots on Turing.** Build with `VISION=1 ./install.sh`, then run `VISION=1 SLOTS=2 CTX=262144 ./run.sh`. Text-only requests can still share a prompt prefix while the image projector is loaded. [Setup](docs/vision.md) · [TITAN RTX results and limits](benchmarks/vision/README.md)
 
@@ -143,11 +145,35 @@ On a text-only server, add `CACHE_RAM=2048` to allow saved prompts in host memor
 
 For requests that share a long document at the start, set `cache_prompt: true` on each request. Later matches after a different token do not count. For an independent comparison, restart with `SLOTS=4 GLIMMER_PREFIX_COPY=0 CTX=262144 ./run.sh`. The launcher defaults apply to `run.sh`. When launching the patched server directly, set `GLIMMER_PREFIX_COPY=1` explicitly with unified KV and 2–4 slots.
 
+### Quick start for v0.6.3 options
+
+After preparing the vision weights, choose one command below. To compare, stop the first server before running the second command. Both slots share `CTX`.
+
+```bash
+# Two-slot vision baseline
+VISION=1 SLOTS=2 CTX=262144 CACHE_RAM=0 ./run.sh
+
+# Same baseline with long-chat protection and short-request priority
+VISION=1 SLOTS=2 CTX=262144 CACHE_RAM=0 GLIMMER_SLOT_PROTECT=1 GLIMMER_BYIELD=1 ./run.sh
+```
+
+[All controls and the measured six-option configuration](docs/experiments.md) · [Image cache behavior](docs/vision.md#optional-image-cache)
+
 ### Runtime knobs
 
 | Variable | Default | Purpose |
 |---|---|---|
-| SLOTS | 1 | One to four text slots or one to two vision slots. Multiple slots use unified KV |
+| SLOTS | 1 | 1–4 text slots or 1–2 vision slots. Multiple slots use unified KV unless repeatability mode is on |
+| VISION | 0 | Set to 1 to load the matching projector. Requires `CACHE_RAM=0` |
+| GLIMMER_SLOT_PROTECT | 0 | Redirect a small unrelated request to a spare idle slot. Explicit `id_slot` wins |
+| GLIMMER_BYIELD | 0 | Give one short text job a turn during a long prefill. The long job can finish later |
+| GLIMMER_REPRO | 0 | Repeatability tests. Partitions KV across multiple slots and disables prompt reuse. Incompatible with adaptive verification and host caches |
+| GLIMMER_SPLIT_PREFILL | 0 | Process the last partial tile separately on eligible 8-bit projections over 512 rows |
+| GLIMMER_GRAPH_BUCKETS | 0 | Keep distinct CUDA graphs by verification width. May use extra GPU memory |
+| GLIMMER_TREE_POLICY | static | `adaptive` selects an 8- or 16-node cap per request. Requires `MODE=tree NODES=16` |
+| GLIMMER_TRACE_PREFILL | 0 | Log the first dispatch of each prefill path |
+| GLIMMER_GRAPH_TRACE | 0 | Log direct execution, capture and replay of CUDA graphs |
+| GLIMMER_TREE_TRACE | 0 | Log the cap, actual nodes and cost of each adaptive verification step |
 | GLIMMER_VISION_CACHE_MIB | 0 | Per-slot host memory limit for single-image encoder output, 0 to 256 MiB |
 | GLIMMER_PREFIX_COPY | 1 for 2–4 optimized text slots | Copy an exact prefix from a request still processing input. Set to 0 to disable |
 | GLIMMER_SWA_EARLY | 0 | Opt into extra reuse and an early sliding-window checkpoint with one slot. Output can change (211/226 vs 214/226 in the [local test](benchmarks/prefix/README.md)) |
@@ -170,6 +196,7 @@ For requests that share a long document at the start, set `cache_prompt: true` o
 Stop the server before the GPU tests. `REAL=0` skips the memory-intensive real-model comparison. The full validation uses three drafter contexts and checks for at least 20,500 MiB free.
 
 ```bash
+python3 tests/check_profiles.py
 ./tests/validate.sh
 python3 tests/smoke.py
 ./tests/kv.sh
@@ -179,7 +206,7 @@ python3 tests/check_parallel.py
 python3 tests/check_prefix.py
 ```
 
-The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test covers expanded tiles, interleaved per-sequence block lists, partially filled row groups and empty lists. The last four commands check the published tables without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
+`tests/check_profiles.py` checks launcher options without a GPU. The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test covers expanded tiles, interleaved per-sequence block lists, partially filled row groups and empty lists. The last four commands check the published tables without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
 
 ## Credits and license
 

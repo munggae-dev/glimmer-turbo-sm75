@@ -8,7 +8,9 @@
 
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 
-**v0.6.3 · 긴 대화 보호와 동시 요청 처리 개선**. v0.6.1부터 v0.6.3까지의 변경을 모은 시험판입니다. 긴 대화 보호, 짧은 요청 우선 처리, 재현성 모드, 입력 타일 분할, CUDA 그래프 재사용과 동적 DFlash2 검증은 모두 선택 기능입니다. [한글 옵션 안내](docs/experiments.ko.md) · [TITAN RTX 측정 결과](benchmarks/experiments/README.md)
+**v0.6.3 · 긴 대화 보호와 동시 요청 처리 개선.** 새 기능은 기본적으로 꺼져 있습니다. [한국어 옵션 가이드](docs/experiments.ko.md)에서 용도별 명령, 설정 충돌, 확인 로그와 원복 방법을 확인하세요. [기본 Glimmer·v0.5.0·v0.6.3 실측 비교](benchmarks/experiments/comparison.md) · [기능별 실험](benchmarks/experiments/README.md)
+
+긴 대화를 자주 다시 열 때는 `GLIMMER_SLOT_PROTECT=1`, 긴 입력 중 짧은 질문이 밀릴 때는 `GLIMMER_BYIELD=1`부터 시험하세요. 비전 2슬롯은 두 옵션을 끄고도 사용할 수 있습니다.
 
 **v0.6.0 · 두 슬롯에서 이미지와 텍스트를 함께 처리합니다.** `VISION=1 ./install.sh`로 설치한 뒤 `VISION=1 SLOTS=2 CTX=262144 ./run.sh`로 시작하세요. 비전을 켜도 텍스트 요청끼리는 공통 입력을 재사용할 수 있습니다. [실행 방법](docs/vision.md) · [TITAN RTX 측정 결과와 한계](benchmarks/vision/README.md)
 
@@ -141,11 +143,35 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18280/v1/chat/completions'
 
 같은 문서로 시작하는 각 요청에 `cache_prompt: true`를 설정하세요. 중간에 다른 토큰이 나오면 그 이후에 다시 같은 내용이 나와도 공통 구간에 포함되지 않습니다. 기능을 끄고 비교하려면 `SLOTS=4 GLIMMER_PREFIX_COPY=0 CTX=262144 ./run.sh`로 다시 실행하세요. 아래 기본값은 `run.sh` 기준입니다. 패치된 서버를 직접 실행할 때는 통합 KV와 2~4슬롯에 `GLIMMER_PREFIX_COPY=1`을 명시하세요.
 
+### v0.6.3 옵션 빠른 시작
+
+비전 모델을 준비한 뒤 아래 명령 중 하나로 서버를 실행하세요. 비교하려면 첫 서버를 종료하고 두 번째 명령으로 다시 시작하세요. `CTX`는 두 슬롯이 공유합니다.
+
+```bash
+# 비전 2슬롯 기준 설정
+VISION=1 SLOTS=2 CTX=262144 CACHE_RAM=0 ./run.sh
+
+# 같은 조건에서 긴 대화 보호와 짧은 요청 우선 처리
+VISION=1 SLOTS=2 CTX=262144 CACHE_RAM=0 GLIMMER_SLOT_PROTECT=1 GLIMMER_BYIELD=1 ./run.sh
+```
+
+[옵션별 설명과 6개 옵션 실측 구성](docs/experiments.ko.md) · [비전 캐시 동작](docs/vision.md#optional-image-cache)
+
 ### 실행 설정
 
 | 환경 변수 | 기본값 | 설명 |
 |---|---|---|
-| SLOTS | 1 | 텍스트 1~4개, 비전 1~2개. 2개부터 통합 KV 캐시 사용 |
+| SLOTS | 1 | 텍스트 1~4개, 비전 1~2개. 재현성 모드를 제외하고 2개부터 통합 KV 사용 |
+| VISION | 0 | 일치하는 프로젝터를 로드하려면 1. `CACHE_RAM=0` 필요 |
+| GLIMMER_SLOT_PROTECT | 0 | 짧은 별도 요청을 다른 유휴 슬롯으로 자동 배정. `id_slot`을 지정하면 해당 슬롯을 사용 |
+| GLIMMER_BYIELD | 0 | 긴 입력이 짧은 텍스트 요청에 한 번 양보. 긴 요청 완료가 늦어질 수 있음 |
+| GLIMMER_REPRO | 0 | 재현성 시험용. 다중 슬롯 KV 균등 분할, 프롬프트 재사용 해제. 동적 트리와 호스트 캐시 사용 불가 |
+| GLIMMER_SPLIT_PREFILL | 0 | 512행을 넘는 일부 8비트 입력 연산에서 마지막 타일을 따로 처리 |
+| GLIMMER_GRAPH_BUCKETS | 0 | 검증 폭에 따라 CUDA 그래프를 별도로 저장. GPU 메모리가 더 들 수 있음 |
+| GLIMMER_TREE_POLICY | static | `adaptive`로 요청별 검증 노드 상한을 8 또는 16으로 조절. `MODE=tree NODES=16` 필요 |
+| GLIMMER_TRACE_PREFILL | 0 | 각 입력 처리 경로의 첫 실행 기록 |
+| GLIMMER_GRAPH_TRACE | 0 | CUDA 그래프의 직접 실행·캡처·재사용 기록 |
+| GLIMMER_TREE_TRACE | 0 | 동적 검증 단계별 상한·실제 노드 수·비용 기록 |
 | GLIMMER_VISION_CACHE_MIB | 0 | 같은 슬롯에서 단일 이미지 인코더 출력을 재사용할 메모리 상한. 슬롯당 0~256 MiB |
 | GLIMMER_PREFIX_COPY | 최적화된 텍스트 2~4슬롯에서 1 | 입력 처리 중인 요청에서 일치하는 앞부분을 복원. 0으로 비활성화 |
 | GLIMMER_SWA_EARLY | 0 | 1슬롯에서 추가 재사용 및 조기 체크포인트를 켜는 실험 옵션. [로컬 시험](benchmarks/prefix/README.md)에서 정답 수가 214/226에서 211/226으로 바뀜 |
@@ -168,6 +194,7 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18280/v1/chat/completions'
 GPU 검증 전 서버를 종료하세요. 실모델 검증은 초안 컨텍스트 세 개를 사용하므로 VRAM 여유가 20,500 MiB 이상인지 확인합니다. `REAL=0 ./tests/validate.sh`로 실모델 비교만 생략할 수 있습니다.
 
 ```bash
+python3 tests/check_profiles.py
 ./tests/validate.sh
 python3 tests/smoke.py
 ./tests/kv.sh
@@ -177,7 +204,7 @@ python3 tests/check_parallel.py
 python3 tests/check_prefix.py
 ```
 
-두 번째 명령은 기본 서버를 띄워 연속 대화와 캐시 재사용, 새 입력 처리, GPU 배치, 압축 가중치, 트리 분기를 확인한 뒤 종료합니다. KV 시험은 타일 경로와 대화별 블록 목록, 마지막 일부 행과 빈 목록을 검사합니다. 마지막 네 명령은 GPU 없이 공개 표를 재검산합니다. [벤치마크 실행법](benchmarks/README.md)도 참고하세요.
+첫 명령은 GPU 없이 실행 옵션과 충돌 조건을 검사합니다. `tests/smoke.py`는 기본 서버를 띄워 연속 대화와 캐시 재사용, 새 입력 처리, GPU 배치, 압축 가중치, 트리 분기를 확인한 뒤 종료합니다. KV 시험은 타일 경로와 대화별 블록 목록, 마지막 일부 행과 빈 목록을 검사합니다. 마지막 네 명령은 GPU 없이 공개 표를 재검산합니다. [벤치마크 실행법](benchmarks/README.md)도 참고하세요.
 
 ## 출처와 라이선스
 
