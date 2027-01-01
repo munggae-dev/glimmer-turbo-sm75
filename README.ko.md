@@ -1,18 +1,22 @@
 # glimmer-turbo-sm75
 
-[English](README.md) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md) · [v0.7.0 범위](docs/roadmap.ko.md)
+[English](README.md) · [테스트 케이스별 디코딩 속도](#테스트-케이스별-디코딩-속도) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md) · [v0.7.0 범위](docs/roadmap.ko.md)
 
 ### 1슬롯 · 순수 디코딩 속도
 
 [![단일 슬롯에서 같은 한국어 입력으로 512토큰을 생성한 결과. 기본 Glimmer 24.35 tok/s, Turbo v0.7.0 59.60 tok/s.](benchmarks/demo/decode-ko.gif)](benchmarks/demo/decode-ko.md)
 
-첫 토큰부터 1배속으로 재생합니다. 속도는 입력 처리 시간을 제외하고, 같은 질문으로 512토큰씩 세 번 생성한 [디코딩 속도의 중앙값](benchmarks/demo/decode-ko.md)입니다.
+디코딩 시간은 기본 Glimmer **20.99초**, Turbo v0.7.0 **8.57초**입니다. 입력 처리까지 포함하면 각각 21.33초와 8.71초가 걸렸습니다.
+
+같은 질문으로 512토큰씩 세 번 생성하고 [디코딩 속도가 중앙값인 회차](benchmarks/demo/decode-ko.md)를 첫 토큰부터 1배속으로 재생합니다.
 
 ### 2슬롯 · 두 이야기 동시 생성
 
 [![두 슬롯의 한국어 생성 합산 처리량. 기본 Glimmer 41.77 tok/s, Turbo v0.7.0 102.95 tok/s.](benchmarks/demo/pair-ko.gif)](benchmarks/demo/pair-ko.md)
 
-위쪽은 입력 처리와 추론을 포함한 합산 처리량, 각 이야기 옆은 해당 슬롯의 디코딩 속도입니다. [두 이야기 전문](benchmarks/demo/pair-ko.md) · [2슬롯 벤치마크](benchmarks/two-slot/README.ko.md)
+첫 요청을 보낸 뒤 두 이야기가 모두 끝날 때까지 기본 Glimmer는 **29.66초**, Turbo v0.7.0은 **11.22초**가 걸렸습니다.
+
+위쪽은 입력 처리와 추론을 포함한 합산 처리량, 각 이야기 옆은 해당 슬롯의 디코딩 속도입니다. 두 실행기가 생성한 이야기의 길이는 서로 다릅니다. [두 이야기 전문](benchmarks/demo/pair-ko.md) · [2슬롯 벤치마크](benchmarks/two-slot/README.ko.md)
 
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 
@@ -37,6 +41,39 @@ TITAN RTX에서 같은 코딩 요청 36건을 보냈을 때 1·2·3·4슬롯의 
 **v0.3.0 장문 벤치마크**
 
 각각 131,072토큰을 입력한 코딩 세 과제의 합계가 v0.2.0 설정의 525.0초에서 **452.9초**로 줄었습니다. 합산 입력 처리량은 **1,008 → 1,226 tok/s**입니다. React 빌드 실패를 포함해 세 답안이 바이트 단위로 일치했습니다. Linux의 TITAN RTX 24 GiB 한 장에서 과제별로 한 번씩 측정했습니다. [실측 자료와 문서 수정 시험](benchmarks/long-context/README.md)
+
+## 테스트 케이스별 디코딩 속도
+
+TITAN RTX 한 장에서 두 실행기에 각각 226문항을 하나씩 보냈습니다. Turbo v0.7.0 개발본은 전체 **198.94 tok/s**, SQL과 JavaScript를 뺀 217문항에서 **194.89 tok/s**를 기록했습니다. 한국어 선택형·교정·고난도 120문항을 합치면 **199.52 tok/s**입니다.
+
+| 테스트 유형 | 문항 수 | 기본 Glimmer (tok/s) | Turbo v0.7.0 (tok/s) | Turbo 초안 채택률 |
+|---|---:|---:|---:|---:|
+| SQL | 4 | 121.39 | 284.22 | 58.18% |
+| 데이터 변환 | 4 | 133.52 | 281.72 | 58.06% |
+| JSON 스키마 | 4 | 126.21 | 277.51 | 57.02% |
+| JavaScript | 5 | 110.07 | 263.09 | 53.82% |
+| 다단계 도구 호출 | 3 | 104.04 | 242.10 | 49.79% |
+| 한국어 선택형 | 80 | 104.56 | 232.40 | 46.58% |
+| 도구 선택 | 6 | 94.51 | 229.45 | 46.21% |
+| GSM8K 산수 | 24 | 100.35 | 219.83 | 43.79% |
+| 도구 호출 | 4 | 88.03 | 204.21 | 40.45% |
+| 고난도 한국어 | 16 | 76.37 | 201.93 | 39.59% |
+| 위치 추적 | 12 | 85.15 | 201.12 | 39.51% |
+| 순서 추론 | 12 | 89.99 | 198.32 | 38.83% |
+| 긴 입력 검색 | 4 | 91.69 | 189.52 | 39.09% |
+| 한국어 교정 | 24 | 61.86 | 152.59 | 28.49% |
+| 철학 | 8 | 57.53 | 134.23 | 24.08% |
+| 역사 | 8 | 54.11 | 132.66 | 23.76% |
+| 경제 | 8 | 55.04 | 126.17 | 22.28% |
+| **전체** | **226** | **85.01** | **198.94** | **39.03%** |
+
+한국어 선택형 80건은 40문항의 보기 순서를 바꿔 두 번씩 측정한 결과입니다. 속도는 각 호출의 첫 토큰을 뺀 총 생성 토큰 수를 총 디코딩 시간으로 나눠 계산했습니다. 입력 처리 시간은 제외하고 내부 추론 토큰은 포함했습니다. 초안 채택률은 DFlash2가 제안한 토큰 중 모델이 채택한 비율입니다.
+
+[기본 Glimmer](benchmarks/experiments/comparison.md#sequential-quality-and-timing)는 텍스트 1슬롯에서 입력 재사용을 껐고, [Turbo](benchmarks/sessions/README.md#sequential-regression)는 비전 2슬롯 중 하나만 사용하고 입력을 재사용했습니다. 다단계 도구 호출 한 문항에서 후속 입력이 달랐습니다. 입력이 일치한 225문항만 집계하면 기본 **84.94 tok/s**, Turbo **198.73 tok/s**입니다.
+
+1슬롯 소설은 답변 본문 512토큰만 생성해 별도로 측정했습니다. [한국어](benchmarks/demo/decode-ko.md)는 기본 **24.35 tok/s**, Turbo **59.60 tok/s**였습니다. [영어](benchmarks/demo/decode-en.md)는 기본 **33.97 tok/s**, Turbo **87.48 tok/s**였습니다. 각 언어에서 한 가지 이야기만 측정했습니다.
+
+[226문항별 속도와 디코딩 시간](benchmarks/sessions/decode-by-task.csv) · [Turbo 231회 호출 기록](benchmarks/sessions/quality.csv) · [소설 12회 측정값](benchmarks/demo/decode.csv)
 
 ## 커뮤니티 재현 사례
 

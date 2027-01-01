@@ -1,18 +1,22 @@
 # glimmer-turbo-sm75
 
-[한국어](README.ko.md) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md) · [v0.7.0 scope](docs/roadmap.md)
+[한국어](README.ko.md) · [Decode speed by test case](#decode-speed-by-test-case) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md) · [v0.7.0 scope](docs/roadmap.md)
 
 ### One slot · Pure decode speed
 
 [![One slot, 512 generated tokens per engine. Stock Glimmer decoded at 33.97 tok/s and Turbo v0.7.0 at 87.48 tok/s.](benchmarks/demo/decode-en.gif)](benchmarks/demo/decode-en.md)
 
-The 1× replay starts at each engine’s first token, after prefill. Both generated 512 tokens from the same prompt. The displayed rates are [medians of three runs](benchmarks/demo/decode-en.md).
+Stock Glimmer took **15.04 s** to decode and Turbo v0.7.0 took **5.84 s**. Including prompt processing, the requests took 15.35 s and 5.97 s respectively.
+
+Each engine generated 512 tokens from the same prompt three times. The 1× replay starts at the first token of the [run with the median decode rate](benchmarks/demo/decode-en.md).
 
 ### Two slots · Two stories in parallel
 
 [![Two concurrent English stories. Stock Glimmer generated 45.84 tok/s combined and Turbo v0.7.0 generated 134.09 tok/s.](benchmarks/demo/pair-en.gif)](benchmarks/demo/pair-en.md)
 
-The top rate includes prefill and reasoning across both requests. Each story shows its own decode rate. [Full stories](benchmarks/demo/pair-en.md) · [Two-slot benchmark](benchmarks/two-slot/README.md)
+Stock Glimmer finished both stories in **17.37 s** and Turbo v0.7.0 in **5.91 s**, measured from the first request.
+
+The top rate includes prefill and reasoning across both requests. Each story shows its own decode rate. Output lengths varied between engines. [Full stories](benchmarks/demo/pair-en.md) · [Two-slot benchmark](benchmarks/two-slot/README.md)
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 
@@ -37,6 +41,39 @@ The default is still one slot. With 2–4 optimized text slots, `run.sh` enables
 **v0.3.0 long-context benchmark**
 
 Three 131,072-token coding requests took **452.9 s combined**, down from 525.0 s with v0.2.0 settings. Pooled prefill rose from **1,008 to 1,226 tokens/s**. All three answers matched byte for byte, including a React build failure. One run per task on a Linux TITAN RTX 24 GiB. [Measurements, limitations and edit test](benchmarks/long-context/README.md)
+
+## Decode speed by test case
+
+Each engine ran 226 tasks on one TITAN RTX, one request at a time. The Turbo v0.7.0 development build decoded at **198.94 tok/s** overall and **194.89 tok/s** on the 217 tasks excluding SQL and JavaScript. The 120 Korean multiple-choice, proofreading and advanced questions together reached **199.52 tok/s**.
+
+| Test case | Tasks | Stock Glimmer (tok/s) | Turbo v0.7.0 (tok/s) | Turbo draft acceptance |
+|---|---:|---:|---:|---:|
+| SQL | 4 | 121.39 | 284.22 | 58.18% |
+| Data transformation | 4 | 133.52 | 281.72 | 58.06% |
+| JSON schema | 4 | 126.21 | 277.51 | 57.02% |
+| JavaScript | 5 | 110.07 | 263.09 | 53.82% |
+| Multi-step tool use | 3 | 104.04 | 242.10 | 49.79% |
+| Korean multiple choice | 80 | 104.56 | 232.40 | 46.58% |
+| Tool selection | 6 | 94.51 | 229.45 | 46.21% |
+| GSM8K math | 24 | 100.35 | 219.83 | 43.79% |
+| Tool calls | 4 | 88.03 | 204.21 | 40.45% |
+| Advanced Korean | 16 | 76.37 | 201.93 | 39.59% |
+| Position tracking | 12 | 85.15 | 201.12 | 39.51% |
+| Ordering | 12 | 89.99 | 198.32 | 38.83% |
+| Long-context retrieval | 4 | 91.69 | 189.52 | 39.09% |
+| Korean proofreading | 24 | 61.86 | 152.59 | 28.49% |
+| Philosophy | 8 | 57.53 | 134.23 | 24.08% |
+| History | 8 | 54.11 | 132.66 | 23.76% |
+| Economics | 8 | 55.04 | 126.17 | 22.28% |
+| **Overall** | **226** | **85.01** | **198.94** | **39.03%** |
+
+The 80 Korean multiple-choice tasks use 40 questions with two answer orders each. We excluded the first token of each call and divided the remaining token count by total decode time. It includes reasoning tokens and excludes prompt processing. Draft acceptance is the fraction of tokens proposed by DFlash2 that the model accepted.
+
+[Stock Glimmer](benchmarks/experiments/comparison.md#sequential-quality-and-timing) used one text slot with prompt reuse off. [Turbo](benchmarks/sessions/README.md#sequential-regression) used one of two vision slots with prompt reuse on. Follow-up inputs differed on one multi-step tool task. On the 225 tasks with matching inputs, Stock decoded at **84.94 tok/s** and Turbo at **198.73 tok/s**.
+
+The separate one-slot fiction runs measured 512 tokens of story text only. Stock and Turbo reached **24.35 tok/s** and **59.60 tok/s** in [Korean](benchmarks/demo/decode-ko.md), and **33.97 tok/s** and **87.48 tok/s** in [English](benchmarks/demo/decode-en.md). Each language used one story prompt.
+
+[Decode rates and times for all 226 tasks](benchmarks/sessions/decode-by-task.csv) · [231 Turbo calls](benchmarks/sessions/quality.csv) · [12 fiction trials](benchmarks/demo/decode.csv)
 
 ## Community-tested configurations
 
