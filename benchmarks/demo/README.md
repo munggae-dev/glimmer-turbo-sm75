@@ -1,4 +1,47 @@
-# Watch Glimmer write a story at 1×
+# Two-slot replays on one TITAN RTX
+
+[English stories at 1×](pair-en.md) · [한국어 소설과 측정값](pair-ko.md) · [Two-slot benchmark](../two-slot/README.md) · [2슬롯 벤치마크](../two-slot/README.ko.md)
+
+[![Stock Glimmer and Turbo v0.7.0 generating 512 tokens in each of two slots at 1×](pair-fixed-en.gif)](../two-slot/README.md)
+
+[한국어 고정 길이 GIF](pair-fixed-ko.gif) · [Stock trace](stock-pair-fixed.json) · [Turbo trace](turbo-pair-fixed.json)
+
+Each engine ran separately with two active text slots on the same GPU. The clocks align at the first submission. Slot 1 and Slot 2 in the GIF correspond to server IDs 0 and 1. We sent the second request about 50 ms later, observed both slots active in `/slots` and checked the final accounting. All cases use the same INT4 model, DFlash2 draft, template, Q8 KV, 256K shared allocation, 1,536-token batch, low reasoning effort, temperature zero, seed 42 and no prompt reuse. Timings exclude loading and warm-up. The new session features are off.
+
+| Workload | Stock Glimmer | Turbo v0.7.0 | Aggregate throughput ratio |
+|---|---:|---:|---:|
+| 512 output tokens per slot | 1,024 in 14.053 s · 72.87 tok/s | 1,024 in 5.185 s · 197.48 tok/s | 2.71× |
+| Two Korean stories | 1,239 in 29.664 s · 41.77 tok/s | 1,155 in 11.219 s · 102.95 tok/s | 2.46× |
+| Two English stories | 796 in 17.365 s · 45.84 tok/s | 793 in 5.914 s · 134.09 tok/s | 2.93× |
+
+The headline rate divides all generated tokens, including reasoning, by the time from first submission to last completion. Each slot's decode rate divides its output count minus one by server decode time. Per-slot first text and completion times start at that slot's own submission. The separate [repeated fixed-length tests](../two-slot/fixed.csv) generate 256 tokens per slot.
+
+The fixed replay counts token IDs as the server delivers them. It uses two different 512-token coding prompts with early stopping disabled. These are timing continuations without an answer key. The story replays show only visible `delta.content`, with no invented intermediate text. The progress bars track the fraction of each final answer received. Each story finished naturally with a 2,048-token limit. Its length can differ between runs. The GIFs sample the client timestamps every 100 ms and hold the completed result for two seconds.
+
+## Reproduce the paired captures
+
+Use a dedicated idle server. [Start each engine](../two-slot/README.md#launch-commands) separately. In another terminal run the matching command once per server. The recorder creates new traces and refuses to overwrite existing files.
+
+```bash
+python3 benchmarks/demo/record_pair.py results/stock
+# After switching servers
+python3 benchmarks/demo/record_pair.py results/turbo
+```
+
+Each run writes `pair-fixed.json`, `pair-ko.json` and `pair-en.json`. For a local rendering experiment, copy the recorder's files into a separate directory beside a copy of [render_pair.cjs](render_pair.cjs), prefixing each filename with `stock-` or `turbo-`. The renderer needs Node 20+, `playwright-core`, Chrome, FFmpeg, Lato and Noto Sans CJK KR. Set `CHROME` to override `/usr/bin/google-chrome`.
+
+From the repository root, check the published traces and regenerate the GIFs with the following commands. The renderer replaces its output GIFs. It makes no network requests.
+
+```bash
+python3 benchmarks/demo/check_pair.py
+for lang in ko en; do
+  node benchmarks/demo/render_pair.cjs "$lang" story
+  node benchmarks/demo/render_pair.cjs "$lang" fixed
+done
+```
+
+## Earlier single-slot story comparison
+
 
 [![Long-form chat output at its original speed, including time to first text](story-en.gif)](story-en.md)
 

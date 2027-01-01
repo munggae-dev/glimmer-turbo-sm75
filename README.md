@@ -1,14 +1,18 @@
 # glimmer-turbo-sm75
 
-[한국어](README.ko.md) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md) · [v0.7.0 roadmap](docs/roadmap.md)
+[한국어](README.ko.md) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md) · [v0.7.0 scope](docs/roadmap.md)
 
-[![Stock Glimmer and Turbo v0.5.0 write a story about a lighthouse on the Moon in real time.](benchmarks/demo/story-en.gif)](benchmarks/demo/story-en.md)
+[![Stock Glimmer and Turbo v0.7.0 each write two English stories concurrently on two slots. Both requests finish in 17.37 s and 5.91 s respectively.](benchmarks/demo/pair-en.gif)](benchmarks/demo/pair-en.md)
 
-**Same prompt, two original stories at 1× speed.** Stock Glimmer wrote 571 words in **26.31 s** and Turbo v0.5.0 wrote 750 words in **12.88 s**. Both clocks start at submission and include the wait for the first text. Each engine ran once on one TITAN RTX with DFlash2 and no prompt reuse. [Read both stories](benchmarks/demo/story-en.md) · [Timings and setup](benchmarks/demo/README.md)
+**Two stories at once on a single TITAN RTX.** Stock Glimmer generated 796 tokens in **17.37 s**. Turbo v0.7.0 generated 793 in **5.91 s**. Each engine ran separately. The 1× replay starts at the first submission. Aggregate throughput including reasoning was 45.8 and 134.1 tok/s respectively.
+
+[Read both pairs and see timings](benchmarks/demo/pair-en.md) · [Equal-length replay](benchmarks/demo/pair-fixed-en.gif) · [Two-slot benchmark](benchmarks/two-slot/README.md) · [Earlier one-slot replay](benchmarks/demo/story-en.gif)
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 
-**v0.7.0 in development · Long contexts and sessions.** Warm start, a bounded in-memory session cache, on-device KV copies and reuse of text before images are opt-in. [Setup and tests](docs/sessions.md) · [Scope](docs/roadmap.md)
+**v0.7.0 prerelease · Long contexts and sessions.** Warm start, a bounded in-memory session cache, on-device KV copies and reuse of text before images are opt-in. [Setup and tests](docs/sessions.md) · [Scope](docs/roadmap.md)
+
+In a separate fixed-length run, each slot received 512 tokens and generated 512. Both requests finished in 14.05 s on stock and 5.19 s on Turbo. Both this test and the story replay used two slots with prompt reuse off. See [session measurements](benchmarks/sessions/README.md) for the new cache features.
 
 **v0.6.3 · Protect long chats and tune concurrent requests.** The new controls are opt-in. See the [option guide](docs/experiments.md) for launch commands, conflicts, logs and rollback. [Stock Glimmer vs v0.5.0 vs v0.6.3](benchmarks/experiments/comparison.md) · [Individual experiments](benchmarks/experiments/README.md)
 
@@ -67,7 +71,7 @@ Tested on Ubuntu 26.04, Ryzen 5 5600, 32 GB RAM, driver 580.196.07, CUDA Toolkit
 Review [Meta's model card, license and usage policy](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF) before downloading. The installer fetches pinned source revisions, builds the server and tests, then downloads and verifies the 15.69 GB target and 1.88 GB draft model. Allow at least 22 GB of free storage. No root privileges or Ollama installation are required.
 
 ```bash
-git clone --branch v0.6.3 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --branch v0.7.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh
 ./run.sh
@@ -92,7 +96,7 @@ Requirements: Git Bash (or a Bash environment providing Git, curl and GNU coreut
 From Git Bash:
 
 ```bash
-git clone --config core.autocrlf=false --branch v0.6.3 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --config core.autocrlf=false --branch v0.7.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh --prepare-only
 # Download or verify the two pinned GGUF files in models/ if needed:
@@ -147,7 +151,7 @@ On a text-only server, add `CACHE_RAM=2048` to allow saved prompts in host memor
 
 For requests that share a long document at the start, set `cache_prompt: true` on each request. Later matches after a different token do not count. For an independent comparison, restart with `SLOTS=4 GLIMMER_PREFIX_COPY=0 CTX=262144 ./run.sh`. The launcher defaults apply to `run.sh`. When launching the patched server directly, set `GLIMMER_PREFIX_COPY=1` explicitly with unified KV and 2–4 slots.
 
-### Quick start for v0.6.3 options
+### Quick start for scheduling options
 
 After preparing the vision weights, choose one command below. To compare, stop the first server before running the second command. Both slots share `CTX`.
 
@@ -213,9 +217,11 @@ python3 tests/check_long_results.py
 python3 tests/check_parallel.py
 python3 tests/check_prefix.py
 python3 tests/check_sessions.py
+python3 tests/check_two_slot.py
+python3 benchmarks/demo/check_pair.py
 ```
 
-`tests/check_profiles.py` checks launcher options without a GPU. The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test covers expanded tiles, interleaved per-sequence block lists, partially filled row groups and empty lists. The last five commands check the published tables without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
+`tests/check_profiles.py` checks launcher options without a GPU. The smoke test checks multi-turn recall, cache reuse, fresh prompt evaluation, full layer offload, packed weights and actual branching. The KV test covers expanded tiles, interleaved per-sequence block lists, partially filled row groups and empty lists. The last seven commands check the published tables and two-slot GIF timings without a GPU. See [benchmark instructions](benchmarks/README.md) to run the workloads yourself.
 
 ## Credits and license
 

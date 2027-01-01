@@ -2,7 +2,7 @@
 
 [한국어](sessions.ko.md) · [Roadmap](roadmap.md) · [Scheduling options](experiments.md) · [Test results](../benchmarks/sessions/README.md)
 
-Use a fresh checkout of the v0.7.0 development sources on Linux. The v0.6.3 binaries predate these controls. If you reuse model files, pass the same `MODELS` directory to the installer and launcher.
+Use a fresh checkout of v0.7.0 on Linux. The v0.6.3 binaries predate these controls. If you reuse model files, pass the same `MODELS` directory to the installer and launcher.
 
 ```bash
 VISION=1 ./install.sh

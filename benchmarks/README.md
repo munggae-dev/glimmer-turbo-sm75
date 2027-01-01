@@ -1,8 +1,10 @@
 # TITAN RTX measurements
 
-[Watch long-form text arrive at 1×](demo/README.md) in [English](demo/story-en.gif) or [Korean](demo/story-ko.gif). The page also covers the earlier Python example and a three-prompt fixed-length test. All use one slot, DFlash2 and no prompt reuse.
+[Compare two concurrent requests at 1×](demo/README.md) in [English](demo/pair-en.gif) or [Korean](demo/pair-ko.gif). The earlier single-slot recordings are available on the same page.
 
-**v0.7.0 development** · [Session reuse, two-slot long images and assignment diagnostics](sessions/README.md)
+**v0.7.0 · Two text slots** · [Stock Glimmer and Turbo](two-slot/README.md) · [한국어 비교](two-slot/README.ko.md) · [Fixed-length replay](demo/pair-fixed-en.gif)
+
+**v0.7.0 · Session checks** · [Session reuse, two-slot long images and assignment diagnostics](sessions/README.md)
 
 **v0.6.3** · [Stock, v0.5.0 and v0.6.3 on 226 tasks, concurrent latency and image reuse](experiments/comparison.md) · [Scheduling, split prefill, CUDA graphs and adaptive verification](experiments/README.md)
 

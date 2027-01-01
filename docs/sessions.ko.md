@@ -2,7 +2,7 @@
 
 [English](sessions.md) · [개발 범위](roadmap.ko.md) · [기존 동시 요청 옵션](experiments.ko.md) · [시험 기록](../benchmarks/sessions/README.md)
 
-v0.7.0 개발 소스를 새 디렉터리에 준비하세요. 아래 명령은 Linux용 `run.sh` 기준입니다. v0.6.3 설치본에는 새 옵션이 없습니다. 기존 모델 경로를 사용할 때는 설치와 실행에서 같은 `MODELS`를 지정하세요.
+v0.7.0 소스를 새 디렉터리에 준비하세요. 아래 명령은 Linux용 `run.sh` 기준입니다. v0.6.3 설치본에는 새 옵션이 없습니다. 기존 모델 경로를 사용할 때는 설치와 실행에서 같은 `MODELS`를 지정하세요.
 
 ```bash
 VISION=1 ./install.sh

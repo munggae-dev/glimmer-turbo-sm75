@@ -1,14 +1,18 @@
 # glimmer-turbo-sm75
 
-[English](README.md) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md) · [v0.7.0 개발 계획](docs/roadmap.ko.md)
+[English](README.md) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md) · [v0.7.0 범위](docs/roadmap.ko.md)
 
-[![달의 등대지기를 소재로 기본 Glimmer와 Turbo v0.5.0이 단편소설을 쓰는 모습. 요청한 순간부터 실제 속도로 재생합니다.](benchmarks/demo/story-ko.gif)](benchmarks/demo/story-ko.md)
+[![기본 Glimmer와 Turbo v0.7.0이 각각 두 슬롯으로 한국어 소설 두 편을 동시에 쓰는 원속도 비교. 두 요청 완료까지 29.66초와 11.22초가 걸렸습니다.](benchmarks/demo/pair-ko.gif)](benchmarks/demo/pair-ko.md)
 
-**같은 질문에 두 실행기가 쓴 단편소설을 원속도로 재생합니다.** 기본 Glimmer는 822자를 **23.92초**에, Turbo v0.5.0은 862자를 **11.80초**에 썼습니다. 두 시간 모두 첫 글자를 기다린 시간을 포함합니다. TITAN RTX 한 장에서 DFlash2를 켜고 입력 재사용을 끈 상태로 각각 한 번 측정했습니다. [두 소설 전문](benchmarks/demo/story-ko.md) · [측정 방법](benchmarks/demo/README.md)
+**같은 TITAN RTX 한 장에서 두 편을 동시에 썼습니다.** 기본 Glimmer는 **29.66초**에 1,239토큰, Turbo v0.7.0은 **11.22초**에 1,155토큰을 생성했습니다. 두 실행기를 따로 돌려 첫 요청부터 1배속으로 재생합니다. 추론을 포함한 합산 처리량은 각각 41.8, 103.0 tok/s입니다.
+
+[두 이야기 전문과 측정값](benchmarks/demo/pair-ko.md) · [출력 길이를 맞춘 비교 GIF](benchmarks/demo/pair-fixed-ko.gif) · [2슬롯 벤치마크](benchmarks/two-slot/README.ko.md) · [이전 1슬롯 영상](benchmarks/demo/story-ko.gif)
 
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 
-**v0.7.0 개발 중 · 장문과 세션 관리.** 고정 시스템 지침을 위한 Warm Start, 메모리 한도가 있는 세션 캐시, GPU 내부 KV 복사와 첫 이미지 앞 텍스트 재사용을 추가했습니다. 새 기능은 기본적으로 꺼져 있습니다. [설정과 검증](docs/sessions.ko.md) · [개발 범위](docs/roadmap.ko.md)
+**v0.7.0 시험판 · 장문과 세션 관리.** 고정 시스템 지침을 위한 Warm Start, 메모리 한도가 있는 세션 캐시, GPU 내부 KV 복사와 첫 이미지 앞 텍스트 재사용을 추가했습니다. 새 기능은 기본적으로 꺼져 있습니다. [설정과 검증](docs/sessions.ko.md) · [개발 범위](docs/roadmap.ko.md)
+
+같은 길이로 맞춘 별도 시험에서 슬롯마다 512토큰을 입력하고 512토큰을 생성했습니다. 두 요청을 모두 완료하는 데 기본 Glimmer는 14.05초, Turbo는 5.19초가 걸렸습니다. 위 영상과 이 시험은 모두 2슬롯에서 프롬프트 재사용을 끈 결과입니다. 새 캐시 기능의 효과는 [세션별 실측 자료](benchmarks/sessions/README.md)에서 확인할 수 있습니다.
 
 **v0.6.3 · 긴 대화 보호와 동시 요청 처리 개선.** 새 기능은 기본적으로 꺼져 있습니다. [한국어 옵션 가이드](docs/experiments.ko.md)에서 용도별 명령, 설정 충돌, 확인 로그와 원복 방법을 확인하세요. [기본 Glimmer·v0.5.0·v0.6.3 실측 비교](benchmarks/experiments/comparison.md) · [기능별 실험](benchmarks/experiments/README.md)
 
@@ -67,7 +71,7 @@ Ubuntu 26.04, Ryzen 5 5600, RAM 32 GB, NVIDIA 드라이버 580.196.07, CUDA Tool
 먼저 [Meta 모델 카드와 사용 조건](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF)을 확인하세요. 설치기는 고정 버전의 소스를 받아 빌드한 뒤 본체 15.69 GB와 초안 1.88 GB를 내려받아 SHA-256을 확인합니다. 여유 공간은 22 GB 이상을 권장합니다. 루트 권한과 Ollama 설치는 필요 없습니다.
 
 ```bash
-git clone --branch v0.6.3 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --branch v0.7.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh
 ./run.sh
@@ -90,7 +94,7 @@ v0.5.0에는 [Joemxes 님의 PR #4](https://github.com/munggae-dev/glimmer-turbo
 Git Bash에서:
 
 ```bash
-git clone --config core.autocrlf=false --branch v0.6.3 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
+git clone --config core.autocrlf=false --branch v0.7.0 --depth 1 https://github.com/munggae-dev/glimmer-turbo-sm75.git
 cd glimmer-turbo-sm75
 ./install.sh --prepare-only
 # 필요할 경우 models/의 고정 버전 GGUF 모델 두 개를 다운로드하거나 검증
@@ -145,7 +149,7 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18280/v1/chat/completions'
 
 같은 문서로 시작하는 각 요청에 `cache_prompt: true`를 설정하세요. 중간에 다른 토큰이 나오면 그 이후에 다시 같은 내용이 나와도 공통 구간에 포함되지 않습니다. 기능을 끄고 비교하려면 `SLOTS=4 GLIMMER_PREFIX_COPY=0 CTX=262144 ./run.sh`로 다시 실행하세요. 아래 기본값은 `run.sh` 기준입니다. 패치된 서버를 직접 실행할 때는 통합 KV와 2~4슬롯에 `GLIMMER_PREFIX_COPY=1`을 명시하세요.
 
-### v0.6.3 옵션 빠른 시작
+### 요청 배정 옵션 빠른 시작
 
 비전 모델을 준비한 뒤 아래 명령 중 하나로 서버를 실행하세요. 비교하려면 첫 서버를 종료하고 두 번째 명령으로 다시 시작하세요. `CTX`는 두 슬롯이 공유합니다.
 
@@ -211,9 +215,11 @@ python3 tests/check_long_results.py
 python3 tests/check_parallel.py
 python3 tests/check_prefix.py
 python3 tests/check_sessions.py
+python3 tests/check_two_slot.py
+python3 benchmarks/demo/check_pair.py
 ```
 
-첫 명령은 GPU 없이 실행 옵션과 충돌 조건을 검사합니다. `tests/smoke.py`는 기본 서버를 띄워 연속 대화와 캐시 재사용, 새 입력 처리, GPU 배치, 압축 가중치, 트리 분기를 확인한 뒤 종료합니다. KV 시험은 타일 경로와 대화별 블록 목록, 마지막 일부 행과 빈 목록을 검사합니다. 마지막 다섯 명령은 GPU 없이 공개 표를 재검산합니다. [벤치마크 실행법](benchmarks/README.md)도 참고하세요.
+첫 명령은 GPU 없이 실행 옵션과 충돌 조건을 검사합니다. `tests/smoke.py`는 기본 서버를 띄워 연속 대화와 캐시 재사용, 새 입력 처리, GPU 배치, 압축 가중치, 트리 분기를 확인한 뒤 종료합니다. KV 시험은 타일 경로와 대화별 블록 목록, 마지막 일부 행과 빈 목록을 검사합니다. 마지막 일곱 명령은 GPU 없이 공개 표와 2슬롯 GIF 재생 시간을 검산합니다. [벤치마크 실행법](benchmarks/README.md)도 참고하세요.
 
 ## 출처와 라이선스
 

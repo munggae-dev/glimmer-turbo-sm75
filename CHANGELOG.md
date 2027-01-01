@@ -1,12 +1,13 @@
 # Changelog
 
-## v0.7.0 · Unreleased
+## v0.7.0 · 2027-01-02 · Experimental
 
 [Session guide](docs/sessions.md) · [한국어 안내](docs/sessions.ko.md) · [Roadmap](docs/roadmap.md)
 
 - Restore an explicitly registered system and tool prefix after a server restart on Linux. Reject stale, mismatched and damaged snapshots.
 - Keep bounded in-process snapshots for long chats and validate target and draft positions before reuse.
 - Copy eligible text prefixes between private GPU cells with a host fallback. In two-slot vision, optionally stop sharing at the first image in either input.
+- Compare stock Glimmer with Turbo on two simultaneous text streams. See the [1× replays](benchmarks/demo/README.md) and [paired measurements](benchmarks/two-slot/README.md).
 - Add automatic assignment diagnostics, restart and eviction checks, and long-context image tests. All new runtime features default to off.
 
 ## v0.6.3 · 2027-01-01 · Experimental

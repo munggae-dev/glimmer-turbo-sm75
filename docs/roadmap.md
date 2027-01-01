@@ -4,7 +4,7 @@
 
 ## v0.7.0 · Long contexts and session management
 
-The goal is to reprocess less input when resuming long conversations in two slots and to shorten the wait for the first response after an idle unload. The table describes development scope. Measurements are reported separately.
+The goal is to reprocess less input when resuming long conversations in two slots and to shorten the wait for the first response after an idle unload. See the [session checks](../benchmarks/sessions/README.md) and the [two-slot comparison](../benchmarks/two-slot/README.md).
 
 | Area | Implementation and checks |
 |---|---|
