@@ -2,17 +2,23 @@
 
 [English](README.md) · [벤치마크](benchmarks/README.md) · [CUDA 구현](docs/architecture.md) · [변경 이력](CHANGELOG.md) · [v0.7.0 범위](docs/roadmap.ko.md)
 
-[![기본 Glimmer와 Turbo v0.7.0이 각각 두 슬롯으로 한국어 소설 두 편을 동시에 쓰는 원속도 비교. 두 요청 완료까지 29.66초와 11.22초가 걸렸습니다.](benchmarks/demo/pair-ko.gif)](benchmarks/demo/pair-ko.md)
+### 1슬롯 · 순수 디코딩 속도
 
-**같은 TITAN RTX 한 장에서 두 편을 동시에 썼습니다.** 기본 Glimmer는 **29.66초**에 1,239토큰, Turbo v0.7.0은 **11.22초**에 1,155토큰을 생성했습니다. 두 실행기를 따로 돌려 첫 요청부터 1배속으로 재생합니다. 추론을 포함한 합산 처리량은 각각 41.8, 103.0 tok/s입니다.
+[![단일 슬롯에서 같은 한국어 입력으로 512토큰을 생성한 결과. 기본 Glimmer 24.35 tok/s, Turbo v0.7.0 59.60 tok/s.](benchmarks/demo/decode-ko.gif)](benchmarks/demo/decode-ko.md)
 
-[두 이야기 전문과 측정값](benchmarks/demo/pair-ko.md) · [출력 길이를 맞춘 비교 GIF](benchmarks/demo/pair-fixed-ko.gif) · [2슬롯 벤치마크](benchmarks/two-slot/README.ko.md) · [이전 1슬롯 영상](benchmarks/demo/story-ko.gif)
+첫 토큰부터 1배속으로 재생합니다. 속도는 입력 처리 시간을 제외하고, 같은 질문으로 512토큰씩 세 번 생성한 [디코딩 속도의 중앙값](benchmarks/demo/decode-ko.md)입니다.
+
+### 2슬롯 · 두 이야기 동시 생성
+
+[![두 슬롯의 한국어 생성 합산 처리량. 기본 Glimmer 41.77 tok/s, Turbo v0.7.0 102.95 tok/s.](benchmarks/demo/pair-ko.gif)](benchmarks/demo/pair-ko.md)
+
+위쪽은 입력 처리와 추론을 포함한 합산 처리량, 각 이야기 옆은 해당 슬롯의 디코딩 속도입니다. [두 이야기 전문](benchmarks/demo/pair-ko.md) · [2슬롯 벤치마크](benchmarks/two-slot/README.ko.md)
 
 **NVIDIA TITAN RTX 한 장에서 Muse Glimmer 1.5 30B INT4와 DFlash2를 실행**하는 프로젝트입니다. [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo)를 Turing 아키텍처의 SM 7.5에 맞춰 이식했습니다. OpenAI 호환 API를 제공하며, 유지보수자는 Linux에서 검증했습니다. `main`에는 커뮤니티에서 검증한 [실험적 Windows 네이티브 빌드 지원](#windows-실험적-지원)도 포함됩니다.
 
 **v0.7.0 시험판 · 장문과 세션 관리.** 고정 시스템 지침을 위한 Warm Start, 메모리 한도가 있는 세션 캐시, GPU 내부 KV 복사와 첫 이미지 앞 텍스트 재사용을 추가했습니다. 새 기능은 기본적으로 꺼져 있습니다. [설정과 검증](docs/sessions.ko.md) · [개발 범위](docs/roadmap.ko.md)
 
-같은 길이로 맞춘 별도 시험에서 슬롯마다 512토큰을 입력하고 512토큰을 생성했습니다. 두 요청을 모두 완료하는 데 기본 Glimmer는 14.05초, Turbo는 5.19초가 걸렸습니다. 위 영상과 이 시험은 모두 2슬롯에서 프롬프트 재사용을 끈 결과입니다. 새 캐시 기능의 효과는 [세션별 실측 자료](benchmarks/sessions/README.md)에서 확인할 수 있습니다.
+두 영상은 같은 TITAN RTX에서 실행기를 번갈아 구동하고 프롬프트 재사용을 끈 기록입니다. [출력 길이를 맞춘 2슬롯 시험](benchmarks/demo/pair-fixed-ko.gif) · [세션 재사용 실측](benchmarks/sessions/README.md)
 
 **v0.6.3 · 긴 대화 보호와 동시 요청 처리 개선.** 새 기능은 기본적으로 꺼져 있습니다. [한국어 옵션 가이드](docs/experiments.ko.md)에서 용도별 명령, 설정 충돌, 확인 로그와 원복 방법을 확인하세요. [기본 Glimmer·v0.5.0·v0.6.3 실측 비교](benchmarks/experiments/comparison.md) · [기능별 실험](benchmarks/experiments/README.md)
 

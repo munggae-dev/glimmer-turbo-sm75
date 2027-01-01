@@ -1,6 +1,6 @@
 # TITAN RTX measurements
 
-[Compare two concurrent requests at 1×](demo/README.md) in [English](demo/pair-en.gif) or [Korean](demo/pair-ko.gif). The earlier single-slot recordings are available on the same page.
+[Compare single-slot decode](demo/decode-en.md) and [two simultaneous stories](demo/pair-en.md) at 1×. [한국어 단일 슬롯](demo/decode-ko.md) · [한국어 2슬롯](demo/pair-ko.md) · [Method and earlier recordings](demo/README.md)
 
 **v0.7.0 · Two text slots** · [Stock Glimmer and Turbo](two-slot/README.md) · [한국어 비교](two-slot/README.ko.md) · [Fixed-length replay](demo/pair-fixed-en.gif)
 

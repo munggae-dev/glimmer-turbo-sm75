@@ -1,4 +1,4 @@
-// Render the public two-slot traces without network access.
+// Render one-slot and two-slot traces without network access.
 // Requires Node 20+, playwright-core, Chrome, FFmpeg, Lato and Noto Sans CJK KR.
 const fs = require('node:fs')
 const path = require('node:path')
@@ -7,9 +7,127 @@ const { spawnSync } = require('node:child_process')
 const { chromium } = require('playwright-core')
 const dir = __dirname
 
-function setup({ raw, lang, type }) {
-  const ko = lang === 'ko',
-    fixed = type === 'fixed'
+// Text-only README replays. Draw only measured output and the rates
+// for that recording. All positions and timestamps are client-side.
+function setupText({ raw, lang, type }) {
+  const single = type === 'decode'
+  const ko = lang === 'ko'
+  const canvas = document.createElement('canvas')
+  canvas.width = 1280
+  canvas.height = single ? 398 : 566
+  const ctx = canvas.getContext('2d', { alpha: false })
+  const colors = ['#b4caff', '#64e9c3']
+  const names = [ko ? '기본 Glimmer' : 'Stock Glimmer', 'Turbo v0.7.0']
+  const font = (size, weight) => {
+    ctx.font = weight + ' ' + size + 'px "Lato", "Noto Sans CJK KR", sans-serif'
+  }
+  const width = 570
+  const spacing = 39
+  ctx.textBaseline = 'alphabetic'
+
+  function label(text, x, y, size, weight, color, align = 'left') {
+    font(size, weight)
+    ctx.fillStyle = color
+    ctx.textAlign = align
+    ctx.fillText(text, x, y)
+    return ctx.measureText(text).width
+  }
+
+  // Lay out the full text once. A word never jumps back and forth
+  // while its last few tokens are still arriving.
+  function wrap(text) {
+    font(27, 400)
+    const lines = []
+    let i = 0
+    while (i < text.length) {
+      if (text[i] === '\n') {
+        i++
+        continue
+      }
+      let end = i,
+        space = -1
+      while (end < text.length && text[end] !== '\n') {
+        const next = end + (text.codePointAt(end) > 65535 ? 2 : 1)
+        if (ctx.measureText(text.slice(i, next)).width > width - 4) break
+        if (text[end] === ' ') space = next
+        end = next
+      }
+      if (end === i) throw Error('Glyph too wide')
+      if (end < text.length && text[end] !== '\n' && space > i) end = space
+      lines.push([i, end])
+      i = end
+    }
+    return lines
+  }
+
+  function view(row) {
+    const origin = single ? -row.chunks[0][0] : row.start_us
+    let text = ''
+    const events = row.chunks.map((chunk) => {
+      text += chunk[chunk.length - 1]
+      return [origin + chunk[0], text.length]
+    })
+    return { text, events, lines: wrap(text), rate: (1000 * (row.generated_tokens - 1)) / row.decode_ms }
+  }
+
+  const engines = raw.map((record) => {
+    const rows = single ? [record] : record.rows
+    const lanes = rows.map(view)
+    const us = single
+      ? record.finish_us - record.chunks[0][0]
+      : Math.max(...rows.map((r) => r.start_us + r.duration_us))
+    const rate = single ? lanes[0].rate : (rows.reduce((n, r) => n + r.generated_tokens, 0) * 1e6) / us
+    return { us, rate, lanes }
+  })
+
+  function showText(lane, x, y, us) {
+    let n = 0
+    for (const [at, end] of lane.events) {
+      if (at > us) break
+      n = end
+    }
+    const rows = lane.lines.filter(([start]) => start < n).slice(single ? -7 : -4)
+    for (const [start, end] of rows) {
+      const s = lane.text.slice(start, Math.min(end, n)).trimEnd()
+      label(s, x, y, 27, 400, '#e1e8f1')
+      y += spacing
+    }
+  }
+
+  window.frame = (us) => {
+    ctx.fillStyle = '#0d1117'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    engines.forEach((engine, i) => {
+      const x = 36 + 640 * i,
+        right = x + width,
+        accent = colors[i]
+      const nameWidth = label(names[i], x, 62, 34, 800, '#f6f8fc')
+      const unit = label('tok/s', right, 62, 25, 700, accent, 'right')
+      const value = label(engine.rate.toFixed(2), right - unit - 10, 62, 48, 900, accent, 'right')
+      if (!single) {
+        const size = label(ko ? '합산' : 'Total', right - unit - value - 24, 62, 22, 500, accent, 'right')
+        if (nameWidth + unit + value + size + 38 > width) throw Error('Overlapping headings')
+      }
+      engine.lanes.forEach((lane, index) => {
+        const top = 119 + index * 231
+        if (!single) {
+          const title = ko
+            ? ['슬롯 1   달의 등대', '슬롯 2   자정 열차']
+            : ['Slot 1   Lunar lighthouse', 'Slot 2   Midnight train']
+          label(title[index], x, top, 25, 700, accent)
+          label(lane.rate.toFixed(1) + ' tok/s', right, top, 25, 700, accent, 'right')
+        }
+        showText(lane, x, single ? 123 : top + 47, us)
+      })
+    })
+    return canvas.toDataURL('image/png').split(',')[1]
+  }
+  return Math.max(...engines.map((e) => e.us))
+}
+
+// The original fixed-length token count chart is kept in the benchmark appendix.
+function setupFixed({ raw, lang }) {
+  const ko = lang === 'ko'
   const str = (en, kr) => (ko ? kr : en)
   const W = 1280,
     H = 836
@@ -93,57 +211,16 @@ function setup({ raw, lang, type }) {
     ctx.fillStyle = col
     ctx.fill()
   }
-  function icon(x, y, slot, accent) {
+  function icon(x, y, accent) {
     ctx.save()
     ctx.translate(x, y)
-    if (fixed) {
-      ctx.lineJoin = 'round'
-      ctx.lineCap = 'round'
-      for (const s of [-1, 1]) {
-        line(s * 10, -7, s * 17, 0, accent, 3)
-        line(s * 10, 7, s * 17, 0, accent, 3)
-      }
-      line(-3, 11, 3, -11, accent, 3)
-    } else if (slot === 0) {
-      disk(-6, -3, 12, accent)
-      disk(-2, -7, 11, c.card)
-      polygon(
-        [
-          [3, -6],
-          [17, -12],
-          [17, -4],
-        ],
-        accent + '66',
-      )
-      polygon(
-        [
-          [0, 11],
-          [3, -3],
-          [7, -3],
-          [10, 11],
-        ],
-        accent,
-      )
-      box(2, -8, 6, 4, 0, accent)
-      polygon(
-        [
-          [0, -9],
-          [5, -14],
-          [10, -9],
-        ],
-        accent,
-      )
-      line(-5, 12, 15, 12, accent, 2)
-    } else {
-      box(-12, -15, 24, 25, 6, null, accent)
-      box(-9, -10, 18, 9, 2, accent)
-      line(0, -10, 0, -1, c.card, 1.5)
-      for (const s of [-1, 1]) {
-        disk(7 * s, 5, 2, accent)
-        line(7 * s, 10, 12 * s, 16, accent, 2)
-      }
-      line(-8, 14, 8, 14, accent, 1.5)
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    for (const s of [-1, 1]) {
+      line(s * 10, -7, s * 17, 0, accent, 3)
+      line(s * 10, 7, s * 17, 0, accent, 3)
     }
+    line(-3, 11, 3, -11, accent, 3)
     ctx.restore()
   }
   const format = (v) => (v / 1e6).toFixed(2) + 's'
@@ -153,47 +230,6 @@ function setup({ raw, lang, type }) {
     return { us, total, rate: (total * 1e6) / us }
   })
   const longest = Math.max(...score.map((m) => m.us))
-  function wrap(s) {
-    font(24, 500)
-    let start = 0,
-      end = 0,
-      last = -1
-    const lines = []
-    const save = (e) => {
-      lines.push([start, e])
-      start = e
-      last = -1
-    }
-    while (end < s.length) {
-      const v = String.fromCodePoint(s.codePointAt(end))
-      if (v === '\n') {
-        if (end > start) save(end)
-        start = ++end
-        last = -1
-        continue
-      }
-      if (ctx.measureText(s.slice(start, end + v.length)).width > 546 && end > start) {
-        const cut = last > start && end - last < 17 ? last : end
-        save(cut)
-        end = cut
-        continue
-      }
-      end += v.length
-      if (v === ' ') last = end
-    }
-    if (end > start) save(end)
-    return lines
-  }
-  const lanes = raw.map((t) =>
-    t.rows.map((r) => {
-      const text = (r.chunks || []).map((a) => a[1]).join('')
-      let offset = 0
-      const units = fixed
-        ? r.arrival_us.map((v, i) => [v, i + 1])
-        : r.chunks.map(([v, t]) => [v, (offset += t.length)])
-      return { text, units, lines: wrap(text) }
-    }),
-  )
   function headline(t) {
     ctx.fillStyle = c.bg
     ctx.fillRect(0, 0, W, H)
@@ -202,16 +238,7 @@ function setup({ raw, lang, type }) {
     glint(34, 64, 6, c.stock)
     const first = label('Glimmer', 92, 45, 38, c.white, 900)
     line(113 + first, 29, 113 + first, 62, c.track, 2)
-    label(
-      fixed
-        ? str('Two slots · equal token counts', '2슬롯 · 동일한 토큰 수')
-        : str('Two slots · two stories', '2슬롯으로 쓰는 두 이야기'),
-      135 + first,
-      46,
-      32,
-      c.white,
-      800,
-    )
+    label(str('Two slots · equal token counts', '2슬롯 · 동일한 토큰 수'), 135 + first, 46, 32, c.white, 800)
     label('TITAN RTX   /   30B INT4   /   DFlash2', 1242, 47, 22, c.muted, 700, 'right')
   }
   function panel(i, t) {
@@ -246,25 +273,17 @@ function setup({ raw, lang, type }) {
         y = top + 37,
         r = m.rows[j],
         tt = t - r.start_us
-      const lane = lanes[i][j]
       const end = tt >= r.duration_us
-      const first = fixed ? r.first_us : r.chunks[0][0]
+      const first = r.first_us
       const active = tt >= first
       let position = 0
-      for (const [at, n] of lane.units) {
-        if (at > tt) break
-        position = n
-      }
-      const fraction = position / (fixed ? r.generated_tokens : lane.text.length)
+      while (position < r.arrival_us.length && r.arrival_us[position] <= tt) position++
+      const fraction = position / r.generated_tokens
       if (j) line(x + 24, top, x + w - 24, top, c.line, 1.5)
       box(x + 26, y - 17, 99, 34, 8, ink)
       label('SLOT ' + (j + 1), x + 75, y, 19, accent, 700, 'center', true)
-      icon(x + 156, y, j, accent)
-      const name = fixed
-        ? str('Code task ', '코드 생성 ') + (j ? 'B' : 'A')
-        : j
-          ? str('Midnight train', '자정 열차')
-          : str('Lunar lighthouse', '달의 등대')
+      icon(x + 156, y, accent)
+      const name = str('Code task ', '코드 생성 ') + (j ? 'B' : 'A')
       label(name, x + 184, y, 24, c.white, 800)
       const state = end
         ? str('Done', '완료')
@@ -281,43 +300,21 @@ function setup({ raw, lang, type }) {
         line(a - 2, y + 6, a + 8, y - 6, accent, 3)
       } else disk(a, y, 5, active ? accent : c.faint)
       label(state, x + w - 26, y, 21, end || active ? accent : c.muted, 700, 'right')
-      if (fixed) {
-        const size = label(String(position), x + 24, top + 117, 54, active ? c.white : c.muted, 900)
-        label('/ 512', x + 38 + size, top + 125, 28, c.muted, 600)
-        label(str('tokens', '토큰'), x + 32, top + 160, 19, c.muted, 500)
-        const left = x + 270,
-          span = 302
-        for (let b = 0; b < 32; b++) {
-          const start = b / 32,
-            high = (b + 1) / 32
-          const px = left + span * start,
-            ph = 12 + 60 * high
-          box(px, top + 160 - ph, 6, ph, 2, high <= fraction ? accent : c.track)
-        }
-      } else if (!position) {
-        const hint = j
-          ? str('A ticket stamped with tomorrow’s date', '내일 날짜가 찍힌 승차권')
-          : str('Ocean waves on a lunar radio', '무전기에서 들려오는 파도 소리')
-        label(hint, x + 26, top + 101, 24, c.muted, 500)
-        const dt = Math.max(0, tt)
-        for (let b = 0; b < 19; b++) {
-          const ph = 4 + Math.round(16 * (0.5 + 0.5 * Math.sin(dt / 154000 - b * 0.63)))
-          box(x + 26 + 9 * b, top + 148 - ph / 2, 5, ph, 2, b < 14 ? accent : c.faint)
-        }
-      } else {
-        const lines = lane.lines.filter(([s]) => s < position).slice(-4)
-        let xx = x + 26,
-          yy = top + 83
-        for (const [a, b] of lines) {
-          const s = lane.text.slice(a, Math.min(position, b)).trimEnd()
-          xx = x + 26 + label(s, x + 26, yy, 24, c.text, 500)
-          yy += 32
-        }
-        if (!end) box(Math.min(x + w - 20, xx + 3), yy - 45, 4, 26, 1, accent)
+      const size = label(String(position), x + 24, top + 117, 54, active ? c.white : c.muted, 900)
+      label('/ 512', x + 38 + size, top + 125, 28, c.muted, 600)
+      label(str('tokens', '토큰'), x + 32, top + 160, 19, c.muted, 500)
+      const left = x + 270,
+        span = 302
+      for (let b = 0; b < 32; b++) {
+        const start = b / 32,
+          high = (b + 1) / 32
+        const px = left + span * start,
+          ph = 12 + 60 * high
+        box(px, top + 160 - ph, 6, ph, 2, high <= fraction ? accent : c.track)
       }
       box(x + 26, top + 201, w - 52, 6, 3, c.track)
       if (fraction > 0) box(x + 26, top + 201, Math.max(4, Math.round((w - 52) * fraction)), 6, 3, accent)
-      const firstLabel = fixed ? str('First token', '첫 토큰') : str('First text', '첫 글자')
+      const firstLabel = str('First token', '첫 토큰')
       label(firstLabel + ' ' + format(first), x + 26, top + 228, 19, c.muted, 600)
       label(
         str(format(r.duration_us) + ' total', '완료 ' + format(r.duration_us)),
@@ -350,9 +347,7 @@ function setup({ raw, lang, type }) {
       c.turbo,
     )
     label(str('1× replay', '1× 원속도'), 57, mid, 21, c.white, 700)
-    const desc = fixed
-      ? str('512 in + 512 out per slot', '슬롯당 입력 512 · 출력 512토큰')
-      : str('Tokens include reasoning', '토큰 수에 추론 포함')
+    const desc = str('512 in + 512 out per slot', '슬롯당 입력 512 · 출력 512토큰')
     label(desc, 1247, mid, 20, c.muted, 600, 'right')
     const left = 233,
       len = 482
@@ -385,12 +380,14 @@ function setup({ raw, lang, type }) {
 async function render() {
   const lang = process.argv[2] || 'en',
     type = process.argv[3] || 'story'
-  if (!['en', 'ko'].includes(lang) || !['fixed', 'story'].includes(type)) throw Error('Use en|ko story|fixed')
+  if (!['en', 'ko'].includes(lang) || !['fixed', 'story', 'decode'].includes(type))
+    throw Error('Use en|ko decode|story|fixed')
   const name = type === 'fixed' ? 'fixed' : lang
+  const source = type === 'decode' ? 'decode-' : 'pair-'
   const raw = ['stock', 'turbo'].map((n) =>
-    JSON.parse(fs.readFileSync(path.join(dir, n + '-pair-' + name + '.json'))),
+    JSON.parse(fs.readFileSync(path.join(dir, n + '-' + source + name + '.json'))),
   )
-  const out = path.join(dir, 'pair-' + (type === 'fixed' ? 'fixed-' : '') + lang + '.gif')
+  const out = path.join(dir, source + (type === 'fixed' ? 'fixed-' : '') + lang + '.gif')
   const browser = await chromium.launch({
     executablePath: process.env.CHROME || '/usr/bin/google-chrome',
     headless: true,
@@ -399,8 +396,8 @@ async function render() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'glimmer-render-'))
   try {
     const page = await browser.newPage({ offline: true, locale: lang === 'ko' ? 'ko-KR' : 'en-US' })
-    const duration = await page.evaluate(setup, { raw, lang, type })
-    const fps = 10
+    const duration = await page.evaluate(type === 'fixed' ? setupFixed : setupText, { raw, lang, type })
+    const fps = type === 'fixed' ? 10 : 20
     const toPNG = async (ts) => Buffer.from(await page.evaluate((t) => window.frame(t), ts), 'base64')
     if (process.env.STILLS) {
       for (const t of [0, 0.22, 0.46, 0.73, 1]) {

@@ -1,8 +1,29 @@
-# Two-slot replays on one TITAN RTX
+# Glimmer on one TITAN RTX
+
+## One slot · Decode only
+
+[![Single-slot English generation at 1×](decode-en.gif)](decode-en.md)
+
+[English excerpts](decode-en.md) · [한국어 단일 슬롯](decode-ko.md) · [All twelve trials](decode.csv) · [Recorder](record_decode.py)
+
+Each server ran one text slot with shared model files, DFlash2, Q8 KV, a 262,144-token allocation, batch 1,536, temperature zero, seed 42 and no prompt reuse. The recorder renders the same chat prompt with low effort, completes the public answer header in the input and streams a 512-token continuation from `/completion`. The replay aligns the first generated tokens. The engine generates that first token during prefill, so the rate is 511 divided by server decode seconds. No prefill or network wait is added to this rate.
+
+| Text | Stock Glimmer | Turbo v0.7.0 |
+|---|---:|---:|
+| Korean | 24.35 tok/s | 59.60 tok/s |
+| English | 33.97 tok/s | 87.48 tok/s |
+
+These are medians of three runs per engine and prompt. Each GIF shows the corresponding median run. Tokenized inputs matched within each language, and outputs differed between engines. A UTF-8 character may span several tokens. Each recorded chunk stores its arrival time in microseconds, cumulative token count and the text actually delivered. These excerpts end at the output cap. No quality score is assigned.
+
+To reproduce the measurement, use the [launch commands](../two-slot/README.md#launch-commands) with `SLOTS=1` on both servers and omit `-kvu` on the stock command. Keep the same template date and context. Run `python3 benchmarks/demo/record_decode.py results/stock-solo` in a second terminal. After switching engines, use `results/turbo-solo`. Pick the median `decode_ms` file of the three for each engine and language, naming it `stock-decode-ko.json`, `turbo-decode-ko.json` or the corresponding `-en.json`.
+
+## Two slots · Concurrent stories
+
+[![Two-slot English generation at 1×](pair-en.gif)](pair-en.md)
 
 [English stories at 1×](pair-en.md) · [한국어 소설과 측정값](pair-ko.md) · [Two-slot benchmark](../two-slot/README.md) · [2슬롯 벤치마크](../two-slot/README.ko.md)
 
-[![Stock Glimmer and Turbo v0.7.0 generating 512 tokens in each of two slots at 1×](pair-fixed-en.gif)](../two-slot/README.md)
+[Separate 512-token fixed-length replay](pair-fixed-en.gif)
 
 [한국어 고정 길이 GIF](pair-fixed-ko.gif) · [Stock trace](stock-pair-fixed.json) · [Turbo trace](turbo-pair-fixed.json)
 
@@ -16,7 +37,7 @@ Each engine ran separately with two active text slots on the same GPU. The clock
 
 The headline rate divides all generated tokens, including reasoning, by the time from first submission to last completion. Each slot's decode rate divides its output count minus one by server decode time. Per-slot first text and completion times start at that slot's own submission. The separate [repeated fixed-length tests](../two-slot/fixed.csv) generate 256 tokens per slot.
 
-The fixed replay counts token IDs as the server delivers them. It uses two different 512-token coding prompts with early stopping disabled. These are timing continuations without an answer key. The story replays show only visible `delta.content`, with no invented intermediate text. The progress bars track the fraction of each final answer received. Each story finished naturally with a 2,048-token limit. Its length can differ between runs. The GIFs sample the client timestamps every 100 ms and hold the completed result for two seconds.
+The fixed replay counts token IDs as the server delivers them. It uses two different 512-token coding prompts with early stopping disabled. These are timing continuations without an answer key. The story replays show only visible `delta.content`, with no invented intermediate text. Each story finished naturally with a 2,048-token limit. Its length can differ between runs. The text replays sample recorded times every 50 ms. The separate fixed-length counter uses 100 ms. Each holds the last frame for two seconds.
 
 ## Reproduce the paired captures
 
@@ -35,13 +56,13 @@ From the repository root, check the published traces and regenerate the GIFs wit
 ```bash
 python3 benchmarks/demo/check_pair.py
 for lang in ko en; do
+  node benchmarks/demo/render_pair.cjs "$lang" decode
   node benchmarks/demo/render_pair.cjs "$lang" story
   node benchmarks/demo/render_pair.cjs "$lang" fixed
 done
 ```
 
 ## Earlier single-slot story comparison
-
 
 [![Long-form chat output at its original speed, including time to first text](story-en.gif)](story-en.md)
 

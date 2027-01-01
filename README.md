@@ -2,17 +2,23 @@
 
 [한국어](README.ko.md) · [Benchmarks](benchmarks/README.md) · [CUDA changes](docs/architecture.md) · [Changelog](CHANGELOG.md) · [v0.7.0 scope](docs/roadmap.md)
 
-[![Stock Glimmer and Turbo v0.7.0 each write two English stories concurrently on two slots. Both requests finish in 17.37 s and 5.91 s respectively.](benchmarks/demo/pair-en.gif)](benchmarks/demo/pair-en.md)
+### One slot · Pure decode speed
 
-**Two stories at once on a single TITAN RTX.** Stock Glimmer generated 796 tokens in **17.37 s**. Turbo v0.7.0 generated 793 in **5.91 s**. Each engine ran separately. The 1× replay starts at the first submission. Aggregate throughput including reasoning was 45.8 and 134.1 tok/s respectively.
+[![One slot, 512 generated tokens per engine. Stock Glimmer decoded at 33.97 tok/s and Turbo v0.7.0 at 87.48 tok/s.](benchmarks/demo/decode-en.gif)](benchmarks/demo/decode-en.md)
 
-[Read both pairs and see timings](benchmarks/demo/pair-en.md) · [Equal-length replay](benchmarks/demo/pair-fixed-en.gif) · [Two-slot benchmark](benchmarks/two-slot/README.md) · [Earlier one-slot replay](benchmarks/demo/story-en.gif)
+The 1× replay starts at each engine’s first token, after prefill. Both generated 512 tokens from the same prompt. The displayed rates are [medians of three runs](benchmarks/demo/decode-en.md).
+
+### Two slots · Two stories in parallel
+
+[![Two concurrent English stories. Stock Glimmer generated 45.84 tok/s combined and Turbo v0.7.0 generated 134.09 tok/s.](benchmarks/demo/pair-en.gif)](benchmarks/demo/pair-en.md)
+
+The top rate includes prefill and reasoning across both requests. Each story shows its own decode rate. [Full stories](benchmarks/demo/pair-en.md) · [Two-slot benchmark](benchmarks/two-slot/README.md)
 
 Run **Muse Glimmer 1.5 30B INT4 with DFlash2 on a single NVIDIA TITAN RTX**. This is an unofficial port of [glimmer-turbo](https://github.com/NevermindNilas/glimmer-turbo) for Turing (SM 7.5). It builds a local OpenAI-compatible llama.cpp server. Linux is the maintainer-tested platform; `main` also includes [experimental, community-tested native Windows build support](#windows-experimental).
 
 **v0.7.0 prerelease · Long contexts and sessions.** Warm start, a bounded in-memory session cache, on-device KV copies and reuse of text before images are opt-in. [Setup and tests](docs/sessions.md) · [Scope](docs/roadmap.md)
 
-In a separate fixed-length run, each slot received 512 tokens and generated 512. Both requests finished in 14.05 s on stock and 5.19 s on Turbo. Both this test and the story replay used two slots with prompt reuse off. See [session measurements](benchmarks/sessions/README.md) for the new cache features.
+Both clips use one TITAN RTX, running one engine at a time with prompt reuse off. [Equal-length two-slot run](benchmarks/demo/pair-fixed-en.gif) · [Session reuse](benchmarks/sessions/README.md)
 
 **v0.6.3 · Protect long chats and tune concurrent requests.** The new controls are opt-in. See the [option guide](docs/experiments.md) for launch commands, conflicts, logs and rollback. [Stock Glimmer vs v0.5.0 vs v0.6.3](benchmarks/experiments/comparison.md) · [Individual experiments](benchmarks/experiments/README.md)
 

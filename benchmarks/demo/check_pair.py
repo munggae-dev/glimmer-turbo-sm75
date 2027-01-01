@@ -1,21 +1,24 @@
 """Recompute the README numbers and check GIF timing from the two-slot captures."""
+import csv
 import hashlib
 import json
 import math
+from statistics import median
 from pathlib import Path
 import struct
 
+from record_decode import LIMIT, QUESTIONS
 from record_pair import TASKS
 
 HERE = Path(__file__).resolve().parent
 
 
-def delays(path):
+def delays(path, height):
     """Read the control block before each GIF image without decoding the pixels."""
     with path.open("rb") as f:
         assert f.read(6) == b"GIF89a"
         w, h, flags, _, _ = struct.unpack("<HHBBB", f.read(7))
-        assert (w, h) == (1280, 836)
+        assert (w, h) == (1280, height)
 
         def palette(bits):
             if bits & 128:
@@ -97,10 +100,52 @@ def verify(case):
     clips = [f"pair-fixed-{l}.gif" for l in ("en", "ko")] if fixed else [f"pair-{case}.gif"]
     duration = max(stock[1], turbo[1])
     for clip in clips:
-        assert list(delays(HERE / clip)) == [10]*math.ceil(duration/100000) + [200]
+        step = 10 if fixed else 5
+        assert list(delays(HERE / clip, 836 if fixed else 566)) == [step] * math.ceil(duration / (10000 * step)) + [200]
     print(f"{case}: {stock[2]:.2f} -> {turbo[2]:.2f} tok/s, {ratio:.2f}x, {duration / 1e6:.3f}s + hold")
 
 
+def verify_decode(lang):
+    with (HERE / "decode.csv").open(newline="") as f:
+        trials = list(csv.DictReader(f))
+    assert len(trials) == 12
+    doc = (HERE / f"decode-{lang}.md").read_text()
+    readme = (HERE.parents[1] / ("README.ko.md" if lang == "ko" else "README.md")).read_text()
+    first = f"benchmarks/demo/decode-{lang}.gif"
+    second = f"benchmarks/demo/pair-{lang}.gif"
+    assert readme.count("[![") == 2 and readme.index(first) < readme.index(second)
+    inputs = set()
+    longest = 0
+    for engine in ("stock", "turbo"):
+        group = [r for r in trials if r["language"] == lang and r["engine"] == engine]
+        assert [r["trial"] for r in group] == ["1", "2", "3"]
+        for r in group:
+            inputs.add((r["input_tokens"], r["input_sha256"], r["request_sha256"]))
+            assert int(r["output_tokens"]) == LIMIT and int(r["draft"]) > 0
+            assert abs(float(r["decode_tps"]) - 1000 * (LIMIT - 1) / float(r["decode_ms"])) < 1e-6
+        rec = json.loads((HERE / f"{engine}-decode-{lang}.json").read_text())
+        assert rec["question"] == QUESTIONS[lang] and rec["question"] in doc
+        assert rec["language"] == lang and rec["generated_tokens"] == LIMIT == 512
+        assert rec["finish_reason"] == "limit" and rec["cached_tokens"] == 0
+        assert rec["decode_ms"] == median(float(r["decode_ms"]) for r in group)
+        r = group[rec["trial"] - 1]
+        assert all(str(rec[k]) == r[k] for k in ("decode_ms", "input_tokens", "input_sha256", "request_sha256", "output_sha256"))
+        chunks = rec["chunks"]
+        assert chunks[0][1] == 1 and chunks[-1][1] == LIMIT
+        assert all(a[0] <= b[0] and a[1] < b[1] for a, b in zip(chunks, chunks[1:]))
+        assert 0 < chunks[0][0] < chunks[-1][0] <= rec["finish_us"]
+        text = "".join(row[2] for row in chunks)
+        assert text in doc and hashlib.sha256(text.encode()).hexdigest() == rec["output_sha256"]
+        rate = (LIMIT - 1) * 1000 / rec["decode_ms"]
+        assert f"{rate:.2f} tok/s" in readme and f"{rate:.2f} tok/s" in doc
+        longest = max(longest, rec["finish_us"] - chunks[0][0])
+        print(f"{engine}, {lang}: {rate:.2f} tok/s, trial {rec['trial']}")
+    assert len(inputs) == 1
+    assert list(delays(HERE / f"decode-{lang}.gif", 398)) == [5] * math.ceil(longest / 50_000) + [200]
+
+
 if __name__ == "__main__":
+    for lang in ("ko", "en"):
+        verify_decode(lang)
     for task in ("fixed", "ko", "en"):
         verify(task)
